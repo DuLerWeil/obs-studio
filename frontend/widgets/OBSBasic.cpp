@@ -47,6 +47,7 @@
 #endif
 #include <widgets/AudioMixer.hpp>
 #include <widgets/OBSProjector.hpp>
+#include <widgets/OBSReplayPanel.hpp>
 
 #include <OBSStudioAPI.hpp>
 #ifdef BROWSER_AVAILABLE
@@ -138,6 +139,19 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 
 	ui->setupUi(this);
 	ui->previewDisabledWidget->setVisible(false);
+
+	/* The replay strip and its fold button are ordinary widgets of OBSBasic.ui:
+	 * the strip is its own row of the preview grid, in the same column as the
+	 * preview's control row so the two keep the same width and the strip hangs
+	 * directly under it, and the button ends that control row next to the
+	 * horizontal scroll bar. Nothing is inserted into the preview layout from
+	 * here; the panel is only told what it works with. */
+	ui->replayPanel->SetContext(this, ui->preview);
+	replayPanel = ui->replayPanel;
+	ui->replayPanel->SetCollapseButton(ui->replayCollapseButton, ui->previewScalingMode);
+	connect(this, &OBSBasic::ReplayBufStarted, ui->replayPanel, &OBSReplayPanel::Start);
+	connect(this, &OBSBasic::ReplayBufStopping, ui->replayPanel, &OBSReplayPanel::Stop);
+	connect(this, &OBSBasic::ReplayBufStopped, ui->replayPanel, &OBSReplayPanel::Stop);
 
 	/* Set up streaming connections */
 	connect(

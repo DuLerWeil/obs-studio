@@ -58,6 +58,7 @@ class OBSBasicTransform;
 class OBSLogViewer;
 class OBSMissingFiles;
 class OBSProjector;
+class OBSReplayPanel;
 class ScreenshotObj;
 class VolumeControl;
 #ifdef YOUTUBE_ENABLED
@@ -1048,6 +1049,11 @@ signals:
 private:
 	bool replayBufferStopping = false;
 	std::string lastReplay;
+	QPointer<OBSReplayPanel> replayPanel;
+
+public:
+	/* Returns a new reference; the caller releases it. */
+	obs_output_t *GetReplayOutput();
 
 public slots:
 	void ShowReplayBufferPauseWarning();

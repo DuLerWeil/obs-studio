@@ -419,7 +419,27 @@
                  </property>
                 </widget>
                </item>
+               <item>
+                <widget class="QToolButton" name="replayCollapseButton">
+                 <property name="visible">
+                  <bool>false</bool>
+                 </property>
+                 <property name="focusPolicy">
+                  <enum>Qt::FocusPolicy::NoFocus</enum>
+                 </property>
+                 <property name="autoRaise">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
               </layout>
+             </widget>
+            </item>
+            <item row="3" column="1">
+             <widget class="OBSReplayPanel" name="replayPanel">
+              <property name="visible">
+               <bool>false</bool>
+              </property>
              </widget>
             </item>
             <item row="1" column="2">
@@ -2268,6 +2288,11 @@
    <class>OBSPreviewScalingComboBox</class>
    <extends>QComboBox</extends>
    <header>components/OBSPreviewScalingComboBox.hpp</header>
+  </customwidget>
+  <customwidget>
+   <class>OBSReplayPanel</class>
+   <extends>QWidget</extends>
+   <header>widgets/OBSReplayPanel.hpp</header>
   </customwidget>
  </customwidgets>
  <resources>
