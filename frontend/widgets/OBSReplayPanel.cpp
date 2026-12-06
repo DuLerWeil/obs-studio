@@ -9,6 +9,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QComboBox>
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
@@ -1036,6 +1037,23 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent)
 	prevButton_ = makeButton(ThemeIcon("media/media_previous.svg"), navIconSize);
 	nextButton_ = makeButton(ThemeIcon("media/media_next.svg"), navIconSize);
 
+	/* Muted sequential playback. The glyph turns into a pause mark while the
+	 * frames are running; UpdatePlayButton() picks it. */
+	playButton_ = makeButton(ThemeIcon("media/media_play.svg"), navIconSize);
+	connect(playButton_, &QToolButton::clicked, this, &OBSReplayPanel::TogglePlayback);
+
+	/* Playback speed; the player is muted, so this only scales the wall clock
+	 * the frames are paced against. */
+	speedCombo_ = new QComboBox(this);
+	speedCombo_->addItem(QStringLiteral("0.5x"));
+	speedCombo_->addItem(QStringLiteral("1x"));
+	speedCombo_->addItem(QStringLiteral("2x"));
+	speedCombo_->setCurrentIndex(1);
+	speedCombo_->setFocusPolicy(Qt::NoFocus);
+	speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+		&OBSReplayPanel::PlaybackSpeedChanged);
+
 	/* Two states: pause the live view where it is, or jump back to the newest
 	 * frame; UpdateGoLiveState() picks the glyph. */
 	goLiveButton_ = makeButton(ThemeIcon("media/media_pause.svg"), navIconSize);
@@ -1071,6 +1089,8 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent)
 	timelineRow->addWidget(cacheLabel_);
 	timelineRow->addWidget(prevButton_);
 	timelineRow->addWidget(nextButton_);
+	timelineRow->addWidget(playButton_);
+	timelineRow->addWidget(speedCombo_);
 	timelineRow->addWidget(goLiveButton_);
 	timelineRow->addWidget(exportButton_);
 	timelineRow->addWidget(saveButton_);
@@ -1090,6 +1110,11 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent)
 
 	exportTimer_.setInterval(200);
 	connect(&exportTimer_, &QTimer::timeout, this, &OBSReplayPanel::PollExport);
+
+	/* 60 Hz is the usual output cadence; the target moment comes from the wall
+	 * clock, so a missed tick only repeats the previous frame. */
+	playbackTimer_.setInterval(16);
+	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
 
 	connect(timeline_, &OBSReplayTimeline::PositionChanged, this, &OBSReplayPanel::PositionChanged);
 	connect(timeline_, &OBSReplayTimeline::SelectionChanged, this, &OBSReplayPanel::SelectionChanged);
@@ -1264,6 +1289,7 @@ void OBSReplayPanel::Start()
 void OBSReplayPanel::Stop()
 {
 	visible_ = false;
+	PausePlayback();
 	HidePanel();
 }
 
@@ -1542,6 +1568,9 @@ void OBSReplayPanel::UpdateCompactness()
 	const bool wideEnough = this->width() >= 520;
 	prevButton_->setVisible(expanded && wideEnough);
 	nextButton_->setVisible(expanded && wideEnough);
+	/* The rate picker is the first thing to go when the row gets tight; the play
+	 * button stays, because it is the primary control. */
+	speedCombo_->setVisible(expanded && this->width() >= 440);
 }
 
 void OBSReplayPanel::UpdateCollapsedState()
@@ -1551,6 +1580,8 @@ void OBSReplayPanel::UpdateCollapsedState()
 	timeline_->setVisible(!collapsed_);
 	prevButton_->setVisible(!collapsed_);
 	nextButton_->setVisible(!collapsed_);
+	playButton_->setVisible(!collapsed_);
+	speedCombo_->setVisible(!collapsed_);
 	saveButton_->setVisible(!collapsed_);
 	exportButton_->setVisible(!collapsed_);
 	goLiveButton_->setVisible(!collapsed_);
@@ -1620,6 +1651,7 @@ void OBSReplayPanel::RefreshInfo()
 	if (count <= 0 || end <= start) {
 		/* The buffer is running but has nothing to show yet. Keep an empty scale
 		 * on screen instead of hiding the strip and popping it in later. */
+		PausePlayback();
 		rangeStartUsec_ = 0;
 		rangeEndUsec_ = 0;
 		positionUsec_ = 0;
@@ -1640,7 +1672,12 @@ void OBSReplayPanel::RefreshInfo()
 	rangeStartUsec_ = qMax<int64_t>(0, start);
 	rangeEndUsec_ = qMax<int64_t>(rangeStartUsec_, end);
 
-	if (followLive_) {
+	if (playbackPlaying_) {
+		/* Playback owns the playhead for as long as it runs: even if the exposed
+		 * window has rolled past it, the pinned packets are still there and the
+		 * next decoded frame moves the position forward. */
+		positionAnchorUsec_ = -1;
+	} else if (followLive_) {
 		positionUsec_ = rangeEndUsec_;
 		positionAnchorUsec_ = -1;
 	} else if (positionUsec_ < rangeStartUsec_ || positionUsec_ > rangeEndUsec_) {
@@ -1768,6 +1805,10 @@ void OBSReplayPanel::UpdateControls()
 	prevButton_->setEnabled(usable);
 	nextButton_->setEnabled(usable);
 	saveButton_->setEnabled(usable);
+	const bool playable = usable && rangeEndUsec_ > rangeStartUsec_;
+	playButton_->setEnabled(playable);
+	speedCombo_->setEnabled(playable);
+	UpdatePlayButton();
 	UpdateGoLiveState();
 	exportAction_->setEnabled(usable && timeline_->HasSelection());
 }
@@ -1785,6 +1826,10 @@ void OBSReplayPanel::ToggleLivePause()
 {
 	if (!Active() || exportRunning_) {
 		return;
+	}
+
+	if (playbackPlaying_) {
+		PausePlayback();
 	}
 
 	if (Reviewing()) {
@@ -1807,6 +1852,12 @@ void OBSReplayPanel::PositionChanged(qint64 position_usec, bool finished)
 {
 	if (!visible_ || !Active()) {
 		return;
+	}
+
+	/* Scrubbing takes the playhead away from playback; the session stops and the
+	 * next play press seeks from wherever the user leaves it. */
+	if (playbackPlaying_) {
+		PausePlayback();
 	}
 
 	positionUsec_ = qBound(rangeStartUsec_, position_usec, rangeEndUsec_);
@@ -2033,10 +2084,279 @@ void OBSReplayPanel::PollFullFrame()
 	}
 }
 
+void OBSReplayPanel::TogglePlayback()
+{
+	if (playbackPlaying_) {
+		PausePlayback();
+	} else {
+		StartPlayback();
+	}
+}
+
+void OBSReplayPanel::StartPlayback()
+{
+	if (!visible_ || !Active() || exportRunning_ || rangeEndUsec_ <= rangeStartUsec_) {
+		return;
+	}
+
+	OBSOutputAutoRelease output = main_->GetReplayOutput();
+	if (!output) {
+		return;
+	}
+	proc_handler_t *ph = obs_output_get_proc_handler(output);
+
+	/* At the newest frame there is nothing ahead to play, so the whole buffered
+	 * span starts over; anywhere else playback resumes from the playhead. */
+	int64_t start = qBound(rangeStartUsec_, positionUsec_, rangeEndUsec_);
+	if (!Reviewing() || start >= rangeEndUsec_ - 200000) {
+		start = rangeStartUsec_;
+	}
+
+	calldata_t cd = {0};
+	calldata_set_int(&cd, "time_usec", start);
+	proc_handler_call(ph, REPLAY_PROC_PLAYER_START, &cd);
+	const bool accepted = calldata_int(&cd, "accepted") != 0;
+	calldata_free(&cd);
+	if (!accepted) {
+		return;
+	}
+
+	/* The end is the newest frame at the moment play was pressed. Holding it
+	 * fixed keeps 1x playback able to catch up, which it never could against an
+	 * edge that keeps moving while the buffer records. The cached range is only
+	 * refreshed once a second, so ask for the current end instead of losing up
+	 * to a second of the newest frames. */
+	int64_t end = rangeEndUsec_;
+	calldata_t info = {0};
+	proc_handler_call(ph, REPLAY_PROC_GET_INFO, &info);
+	const int64_t freshEnd = calldata_int(&info, "end_time_usec");
+	calldata_free(&info);
+	end = qMax(end, freshEnd);
+	if (end > rangeEndUsec_) {
+		rangeEndUsec_ = end;
+		timeline_->SetRange(rangeStartUsec_, rangeEndUsec_);
+	}
+
+	playbackSession_ = true;
+	playbackPlaying_ = true;
+	playbackLastUsec_ = -1;
+	playbackOriginUsec_ = start;
+	playbackTargetUsec_ = start;
+	playbackEndUsec_ = end;
+	playbackElapsed_.restart();
+
+	positionUsec_ = start;
+	followLive_ = false;
+	positionAnchorUsec_ = -1;
+	timeline_->SetPosition(start);
+	UpdateLabels();
+	UpdateGoLiveState();
+	UpdateReviewState();
+	UpdatePlayButton();
+	UpdateControls();
+
+	playbackTimer_.start();
+}
+
+void OBSReplayPanel::PausePlayback()
+{
+	if (!playbackPlaying_ && !playbackSession_) {
+		return;
+	}
+
+	playbackPlaying_ = false;
+	playbackTimer_.stop();
+	StopPlaybackSession();
+	UpdatePlayButton();
+	UpdateControls();
+}
+
+void OBSReplayPanel::StopPlaybackSession()
+{
+	if (!playbackSession_) {
+		return;
+	}
+
+	playbackSession_ = false;
+	if (!main_) {
+		return;
+	}
+
+	OBSOutputAutoRelease output = main_->GetReplayOutput();
+	if (output) {
+		calldata_t cd = {0};
+		proc_handler_call(obs_output_get_proc_handler(output), REPLAY_PROC_PLAYER_STOP, &cd);
+		calldata_free(&cd);
+	}
+}
+
+void OBSReplayPanel::FinishPlayback()
+{
+	playbackPlaying_ = false;
+	playbackTimer_.stop();
+	StopPlaybackSession();
+
+	/* Park the playhead on the frame that is actually on screen. Back at the live
+	 * edge Reviewing() hands the canvas to the program preview, which shows the
+	 * same moment. */
+	if (playbackLastUsec_ >= 0) {
+		positionUsec_ = qBound(rangeStartUsec_, playbackLastUsec_, rangeEndUsec_);
+		followLive_ = positionUsec_ >= rangeEndUsec_ - 200000;
+		positionAnchorUsec_ = -1;
+		timeline_->SetPosition(positionUsec_);
+	}
+
+	UpdateLabels();
+	UpdateGoLiveState();
+	UpdateReviewState();
+	UpdatePlayButton();
+	UpdateControls();
+}
+
+void OBSReplayPanel::PlaybackTick()
+{
+	if (!playbackPlaying_) {
+		playbackTimer_.stop();
+		return;
+	}
+
+	if (!visible_ || !Active()) {
+		FinishPlayback();
+		return;
+	}
+
+	OBSOutputAutoRelease output = main_->GetReplayOutput();
+	if (!output) {
+		FinishPlayback();
+		return;
+	}
+
+	/* The wall clock sets which moment is due; the decoded queue is consumed up
+	 * to it, and the playhead follows the frame that was shown last. The target
+	 * stops at the fixed end captured when playback started. */
+	const int64_t elapsed = playbackElapsed_.elapsed();
+	int64_t target = playbackOriginUsec_ + (int64_t)((double)elapsed * 1000.0 * playbackRate_);
+	if (target > playbackEndUsec_) {
+		target = playbackEndUsec_;
+	}
+	playbackTargetUsec_ = target;
+
+	/* Once the target has reached the captured end, a frame queued past it (the
+	 * buffer kept recording) means there is nothing left to show. */
+	const bool atEnd = target >= playbackEndUsec_;
+
+	proc_handler_t *ph = obs_output_get_proc_handler(output);
+	bool reachedEnd = false;
+
+	for (int guard = 0; guard < 16; guard++) {
+		calldata_t query = {0};
+		calldata_set_int(&query, "capacity", 0);
+		calldata_set_ptr(&query, "dst", nullptr);
+		proc_handler_call(ph, REPLAY_PROC_PLAYER_NEXT_FRAME, &query);
+
+		const int status = (int)calldata_int(&query, "status");
+		const int width = (int)calldata_int(&query, "width");
+		const int height = (int)calldata_int(&query, "height");
+		const long long size = calldata_int(&query, "size");
+		const int64_t dts = calldata_int(&query, "dts_usec");
+		calldata_free(&query);
+
+		if (status == REPLAY_PLAYBACK_PENDING) {
+			/* The worker is still decoding; the next tick picks the frame up.
+			 * Waiting here keeps the final frame from being dropped at the
+			 * end, where the wall clock no longer advances. */
+			break;
+		}
+		if (status == REPLAY_PLAYBACK_END) {
+			/* The decoder reports END whenever it has run out of packets, which
+			 * also happens when it briefly outruns the recorder. Only the fixed
+			 * end captured at start is a real end; before it, wait for more. */
+			reachedEnd = atEnd;
+			break;
+		}
+		if (status != REPLAY_PLAYBACK_READY || size <= 0 || width <= 0 || height <= 0) {
+			reachedEnd = true;
+			break;
+		}
+		/* Past the captured end: playback is done, leave the frame queued. */
+		if (atEnd && dts > playbackEndUsec_) {
+			reachedEnd = true;
+			break;
+		}
+		/* Not due yet: leave it queued for a later tick. */
+		if (dts > target) {
+			break;
+		}
+
+		QImage image(width, height, QImage::Format_RGBA8888);
+		if (image.isNull()) {
+			reachedEnd = true;
+			break;
+		}
+
+		calldata_t copy = {0};
+		calldata_set_int(&copy, "capacity", (long long)image.sizeInBytes());
+		calldata_set_ptr(&copy, "dst", image.bits());
+		proc_handler_call(ph, REPLAY_PROC_PLAYER_NEXT_FRAME, &copy);
+		const int copyStatus = (int)calldata_int(&copy, "status");
+		calldata_free(&copy);
+		if (copyStatus != REPLAY_PLAYBACK_READY) {
+			reachedEnd = true;
+			break;
+		}
+
+		playbackLastUsec_ = dts;
+		positionUsec_ = qBound(rangeStartUsec_, dts, rangeEndUsec_);
+		followLive_ = positionUsec_ >= rangeEndUsec_ - 200000;
+		positionAnchorUsec_ = -1;
+		timeline_->SetPosition(positionUsec_);
+		UpdateLabels();
+		UpdateGoLiveState();
+		UpdateReviewState();
+		if (Reviewing()) {
+			SetReviewStale(false);
+			SetReviewFrame(image);
+		}
+	}
+
+	if (!reachedEnd) {
+		return;
+	}
+
+	/* Let the last frame finish its time on screen, so pressing play again
+	 * resumes from the frame that is actually shown. */
+	if (playbackLastUsec_ < 0 || target >= playbackLastUsec_) {
+		FinishPlayback();
+	}
+}
+
+void OBSReplayPanel::PlaybackSpeedChanged(int index)
+{
+	static const double rates[] = {0.5, 1.0, 2.0};
+	playbackRate_ = (index >= 0 && index < 3) ? rates[index] : 1.0;
+
+	if (playbackPlaying_) {
+		/* Re-anchor the wall clock so the target moment does not jump. */
+		playbackOriginUsec_ = playbackTargetUsec_;
+		playbackElapsed_.restart();
+	}
+}
+
+void OBSReplayPanel::UpdatePlayButton()
+{
+	if (playButton_) {
+		playButton_->setIcon(ThemeIcon(playbackPlaying_ ? "media/media_pause.svg" : "media/media_play.svg"));
+	}
+}
+
 void OBSReplayPanel::GoLive()
 {
 	if (!Active() || exportRunning_) {
 		return;
+	}
+
+	if (playbackPlaying_) {
+		PausePlayback();
 	}
 
 	positionUsec_ = rangeEndUsec_;
@@ -2111,6 +2431,10 @@ void OBSReplayPanel::MarkerDoubleClicked()
 		return;
 	}
 
+	if (playbackPlaying_) {
+		PausePlayback();
+	}
+
 	OBSOutputAutoRelease output = main_->GetReplayOutput();
 	if (!output) {
 		return;
@@ -2140,6 +2464,10 @@ void OBSReplayPanel::MarkerDoubleClicked()
 
 void OBSReplayPanel::JumpTo(int64_t position_usec)
 {
+	if (playbackPlaying_) {
+		PausePlayback();
+	}
+
 	positionUsec_ = qBound(rangeStartUsec_, position_usec, rangeEndUsec_);
 	const bool wasFollowingLive = followLive_;
 	followLive_ = positionUsec_ >= rangeEndUsec_ - 200000;
@@ -2168,6 +2496,11 @@ void OBSReplayPanel::ExportSelection()
 {
 	if (!visible_ || !Active() || exportRunning_) {
 		return;
+	}
+
+	/* The export pins its own range; playback has to let go of the cache first. */
+	if (playbackPlaying_) {
+		PausePlayback();
 	}
 
 	/* The timeline is the source of truth: it is what the user sees. Clamp it to

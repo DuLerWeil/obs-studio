@@ -16,6 +16,7 @@
 
 class OBSBasic;
 class QAction;
+class QComboBox;
 class QHBoxLayout;
 class QLabel;
 class QPainter;
@@ -165,6 +166,9 @@ private slots:
 	void MarkerDoubleClicked();
 	void PollFullFrame();
 	void ToggleLivePause();
+	void TogglePlayback();
+	void PlaybackTick();
+	void PlaybackSpeedChanged(int index);
 	void GoLive();
 	void PreviousKeyframe();
 	void NextKeyframe();
@@ -197,6 +201,13 @@ private:
 	void RenderReviewFrame(uint32_t cx, uint32_t cy);
 	static void DrawReviewFrame(void *param, uint32_t cx, uint32_t cy);
 	void JumpTo(int64_t position_usec);
+	/* Sequential playback of the cached frames; muted, stopped at the newest
+	 * buffered frame, resumed from the playhead. */
+	void StartPlayback();
+	void PausePlayback();
+	void StopPlaybackSession();
+	void FinishPlayback();
+	void UpdatePlayButton();
 	/* Resolve the keyframe at the current position and ask the plugin for its
 	 * full frame; this is what feeds the canvas. */
 	void RequestFrame(bool snap = true);
@@ -211,6 +222,8 @@ private:
 	QLabel *cacheLabel_;
 	QToolButton *prevButton_;
 	QToolButton *nextButton_;
+	QToolButton *playButton_;
+	QComboBox *speedCombo_;
 	QToolButton *saveButton_;
 	QToolButton *exportButton_;
 	QToolButton *goLiveButton_;
@@ -239,12 +252,26 @@ private:
 	QTimer infoTimer_;
 	QTimer fullFrameTimer_;
 	QTimer exportTimer_;
+	QTimer playbackTimer_;
 	QElapsedTimer fullFrameElapsed_;
 	QElapsedTimer exportElapsed_;
+	QElapsedTimer playbackElapsed_;
 
 	int64_t rangeStartUsec_ = 0;
 	int64_t rangeEndUsec_ = 0;
 	int64_t positionUsec_ = 0;
+	/* Playback state: the wall clock picks the target moment, the decoded frame
+	 * queue is consumed up to it, and the playhead follows the frame actually
+	 * shown. */
+	int64_t playbackOriginUsec_ = 0;
+	int64_t playbackTargetUsec_ = 0;
+	/* Newest buffered moment when playback began. Playback stops here instead of
+	 * chasing the live edge, which keeps growing while the buffer records. */
+	int64_t playbackEndUsec_ = 0;
+	int64_t playbackLastUsec_ = -1;
+	double playbackRate_ = 1.0;
+	bool playbackSession_ = false;
+	bool playbackPlaying_ = false;
 	/* Keyframe the playhead and the selection start are parked on, as dts;
 	 * -1 means "no anchor" (following live, or nothing selected). A dropped
 	 * history makes the saved keyframe disappear while the times can still look
