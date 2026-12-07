@@ -22,12 +22,15 @@ on:
       - ci-build
 permissions:
   contents: read
+  # Required to list and download the previous package used as the incremental baseline.
+  actions: read
 jobs:
   build:
     name: Build 🧱
     uses: ./.github/workflows/build-project.yaml
     with:
       windows: true
+      incremental_package: true
       # "windows-arm64" must select arm64 on its own; only "all" asks for both.
       windows_architectures: ${{ inputs.platforms == 'windows-arm64' && '["arm64"]' || (inputs.platforms == 'all' && '["x64", "arm64"]' || '["x64"]') }}
       macos: ${{ inputs.platforms == 'all' }}
