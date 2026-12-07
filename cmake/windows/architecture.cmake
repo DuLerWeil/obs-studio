@@ -44,6 +44,13 @@ if(OBS_PARENT_ARCHITECTURE STREQUAL CMAKE_VS_PLATFORM_NAME)
     )
   endif()
 else()
+  # Skip ZERO_CHECK in child architecture build trees. The parent build invokes
+  # nested 32-bit builds in parallel, and concurrent MSBuild instances collide
+  # on the shared ZERO_CHECK tlog files ("file is being used by another
+  # process", MSB4018). Regeneration is still handled by the parent build tree,
+  # which reconfigures these child trees whenever it is itself regenerated.
+  set(CMAKE_SUPPRESS_REGENERATION ON)
+
   # target_disable_feature: Stub macro for child architecture builds
   macro(target_disable_feature)
   endmacro()
