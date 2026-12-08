@@ -463,6 +463,38 @@ IdianPlayground QVBoxLayout {
     margin-bottom: 6px;
 }
 
+/* Replay panel: the icon strip keeps one content height so the flat buttons stay
+ * square. The rate picker, go-live and export buttons live in the preview's
+ * control row and inherit its native height. This theme has no base variables,
+ * so fixed values are used. */
+
+OBSReplayPanel QToolButton,
+#replayGoLiveButton,
+#replayExportButton {
+    min-height: 16px;
+    max-height: 16px;
+    padding: 2px;
+}
+
+/* The replay strip shares its row with the horizontal scroll bar: keep its
+ * buttons compact so the row stays at the bar's height. */
+
+OBSReplayControls QToolButton#replayGoLiveButton,
+OBSReplayControls QToolButton#replaySaveAllButton,
+OBSReplayControls QToolButton#replayExportButton,
+OBSReplayControls QToolButton#replayCollapseButton {
+    min-height: 14px;
+    max-height: 14px;
+    padding: 0px;
+    icon-size: 12px;
+}
+
+OBSReplayControls QComboBox#replaySpeedCombo {
+    height: 14px;
+    max-height: 14px;
+    padding: 0px 2px;
+}
+
 /* Primary Control Button Checked Coloring */
 #streamButton:!hover:!pressed.state-active,
 #recordButton:!hover:!pressed.state-active,

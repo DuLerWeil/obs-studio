@@ -48,6 +48,8 @@ target_sources(
     forms/OBSImporter.ui
     forms/OBSMissingFiles.ui
     forms/OBSRemux.ui
+    forms/OBSReplayControls.ui
+    forms/OBSReplayPanel.ui
     forms/StatusBarWidget.ui
     forms/PluginManagerWindow.ui
     forms/obs.qrc

@@ -34,7 +34,6 @@ extern bool safe_mode;
 extern bool opt_start_streaming;
 extern bool opt_start_recording;
 extern bool opt_start_virtualcam;
-extern bool opt_start_replaybuffer;
 extern std::string opt_starting_scene;
 
 using SceneCoordinateMode = OBS::SceneCoordinateMode;
@@ -1487,11 +1486,6 @@ retryScene:
 		blog(LOG_INFO, "Starting recording due to command line parameter");
 		QMetaObject::invokeMethod(this, &OBSBasic::StartRecording, Qt::QueuedConnection);
 		opt_start_recording = false;
-	}
-
-	if (opt_start_replaybuffer && !safe_mode) {
-		QMetaObject::invokeMethod(this, &OBSBasic::StartReplayBuffer, Qt::QueuedConnection);
-		opt_start_replaybuffer = false;
 	}
 
 	if (opt_start_virtualcam && !safe_mode) {

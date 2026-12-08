@@ -47,6 +47,8 @@
 #endif
 #include <widgets/AudioMixer.hpp>
 #include <widgets/OBSProjector.hpp>
+#include <widgets/OBSReplayControls.hpp>
+#include <widgets/OBSReplayPanel.hpp>
 
 #include <OBSStudioAPI.hpp>
 #ifdef BROWSER_AVAILABLE
@@ -59,6 +61,8 @@
 
 #include <QActionGroup>
 #include <QThread>
+#include <QTimer>
+#include <QToolButton>
 #include <QWidgetAction>
 
 #include <mutex>
@@ -84,7 +88,6 @@ extern std::string opt_starting_collection;
 
 extern bool safe_mode;
 extern bool opt_start_recording;
-extern bool opt_start_replaybuffer;
 extern bool opt_start_virtualcam;
 
 extern volatile long insideEventLoop;
@@ -138,6 +141,32 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 
 	ui->setupUi(this);
 	ui->previewDisabledWidget->setVisible(false);
+
+	/* The replay strip and its fold button are ordinary widgets of OBSBasic.ui:
+	 * the strip is its own row of the preview grid, in the same column as the
+	 * preview's control row so the two keep the same width and the strip hangs
+	 * directly under it. The fold button, the rate picker and the export-all,
+	 * go-live and export-selection buttons are declared in OBSReplayControls.ui
+	 * and hang off the horizontal scroll bar, and the timeline row is declared in
+	 * OBSReplayPanel.ui. Both forms are embedded by OBSBasic.ui; nothing is
+	 * inserted into the preview layout from here, the panel is only told what it
+	 * works with. */
+	ui->replayPanel->SetContext(this, ui->preview);
+	replayPanel = ui->replayPanel;
+	/* The replay strip shares its row with the horizontal scroll bar, so it is
+	 * pinned to the bar's height instead of pushing the row taller. It never goes
+	 * below the height the theme gives its own buttons though: a shorter box would
+	 * clip the hover frame of every icon in the row. */
+	ui->replayControls->SetRowHeight(qMax(PreviewControlsHeight(),
+					      ui->replayControls->SaveAllButton()->sizeHint().height()));
+	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(),
+					       ui->replayControls->SpeedCombo(),
+					       ui->replayControls->SaveAllButton(),
+					       ui->replayControls->GoLiveButton(),
+					       ui->replayControls->ExportButton());
+	connect(this, &OBSBasic::ReplayBufStarted, ui->replayPanel, &OBSReplayPanel::Start);
+	connect(this, &OBSBasic::ReplayBufStopping, ui->replayPanel, &OBSReplayPanel::Stop);
+	connect(this, &OBSBasic::ReplayBufStopped, ui->replayPanel, &OBSReplayPanel::Stop);
 
 	/* Set up streaming connections */
 	connect(
@@ -1636,8 +1665,27 @@ bool OBSBasic::nativeEvent(const QByteArray &, void *message, qintptr *)
 	return false;
 }
 
+int OBSBasic::PreviewControlsHeight()
+{
+	/* The replay strip shares its row with the horizontal scroll bar, so it
+	 * takes the bar's height and never adds to the row. */
+	ui->previewXScrollBar->ensurePolished();
+	return ui->previewXScrollBar->sizeHint().height();
+}
+
 void OBSBasic::changeEvent(QEvent *event)
 {
+	if (event->type() == QEvent::StyleChange) {
+		/* A new sheet can give the scroll bar a different thickness, so remeasure
+		 * the replay strip once the whole widget tree has been re-polished. */
+		QTimer::singleShot(0, this, [this]() {
+			if (ui->replayControls)
+				ui->replayControls->SetRowHeight(
+					qMax(PreviewControlsHeight(),
+					     ui->replayControls->SaveAllButton()->sizeHint().height()));
+		});
+	}
+
 	if (event->type() == QEvent::WindowStateChange) {
 		QWindowStateChangeEvent *stateEvent = (QWindowStateChangeEvent *)event;
 
