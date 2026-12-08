@@ -206,7 +206,8 @@ static bool append_parameter_sets(enum AVCodecID codec_id, const uint8_t *data, 
 	return found;
 }
 
-static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, struct replay_buffer_decoder *decoder)
+static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, struct replay_buffer_decoder *decoder,
+			 int thread_count)
 {
 	if (decoder->decoder) {
 		return true;
@@ -268,9 +269,10 @@ static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, s
 		context->height = (int)height;
 	}
 
-	/* A keyframe plus a few packets decodes quickly; a couple of threads keeps
-	 * the latency down without competing with the encoder. */
-	context->thread_count = 2;
+	/* The review canvas decodes a single keyframe, so a couple of threads keeps
+	 * the latency down; playback decodes continuously and needs throughput, so
+	 * it passes 0 and lets libavcodec pick the thread count. */
+	context->thread_count = thread_count;
 
 	const int ret = avcodec_open2(context, codec, NULL);
 	if (ret < 0) {
@@ -281,8 +283,9 @@ static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, s
 	}
 
 	decoder->decoder = context;
-	blog(LOG_INFO, "[replay] decoder opened: codec '%s', extradata %d bytes, %dx%d",
-	     codec_name ? codec_name : "(null)", context->extradata_size, context->width, context->height);
+	blog(LOG_INFO, "[replay] decoder opened: codec '%s', extradata %d bytes, %dx%d, %d threads",
+	     codec_name ? codec_name : "(null)", context->extradata_size, context->width, context->height,
+	     context->thread_count);
 	return true;
 }
 
@@ -425,7 +428,7 @@ static bool decoder_decode(replay_buffer_frame_decoder_t *frame_decoder, struct 
 	if (!packets[0].data || !packets[0].size || packets[0].size > (size_t)INT_MAX) {
 		return false;
 	}
-	if (!decoder_open(frame_decoder->encoder, frame_decoder->cache, decoder)) {
+	if (!decoder_open(frame_decoder->encoder, frame_decoder->cache, decoder, 2)) {
 		return false;
 	}
 
@@ -812,6 +815,13 @@ void replay_buffer_frame_decoder_destroy(replay_buffer_frame_decoder_t *frame_de
 /* Pin updates take the cache lock and may trim, so only advance the pin every
  * this many microseconds of playback. */
 #define REPLAY_PLAYER_PIN_STEP_USEC 100000
+/* When the requested rate outruns what the decoder can produce, the frames in
+ * between are dropped: the worker jumps to a keyframe near the moment that is
+ * due instead of decoding every GOP. This is how far behind that moment the
+ * decoded position may fall before the jump, and how often jumps may happen so
+ * a slow decoder does not spend all its time re-seeking. */
+#define REPLAY_PLAYER_SKIP_LAG_USEC 300000
+#define REPLAY_PLAYER_SKIP_INTERVAL_NS 100000000LL
 
 struct replay_player_frame {
 	uint8_t *rgba;
@@ -835,6 +845,9 @@ struct replay_buffer_player {
 	bool paused;
 	bool seek_pending;
 	int64_t seek_time_usec;
+	/* The moment the panel wants on screen, in the same clock as the decoded
+	 * timestamps. INT64_MIN until the panel makes its first query. */
+	int64_t playback_target_usec;
 	bool at_end;
 	struct replay_player_frame queue[REPLAY_PLAYER_QUEUE_MAX];
 	size_t queue_head;
@@ -850,6 +863,7 @@ struct replay_buffer_player {
 	int64_t skip_before_usec;
 	int64_t last_dts_usec;
 	int64_t pin_progress_usec;
+	uint64_t last_skip_ns;
 };
 
 /* Converts a PTS in the encoder timebase to microseconds. Returns INT64_MIN
@@ -889,6 +903,7 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	player->skip_before_usec = start_usec;
 	player->last_dts_usec = start_usec;
 	player->pin_progress_usec = start_usec;
+	player->last_skip_ns = 0;
 	player->have_cursor = false;
 
 	if (player->decoder.decoder) {
@@ -993,6 +1008,77 @@ static void player_update_pin(replay_buffer_player_t *player, int64_t dts_usec)
 	replay_buffer_cache_set_pin_progress(player->cache, dts_usec);
 }
 
+/* True when the decoded position has fallen far enough behind the moment the
+ * panel wants that the remaining packets cannot be decoded in time. */
+static bool player_skip_due(replay_buffer_player_t *player, int64_t target_usec)
+{
+	if (target_usec == INT64_MIN || !player->have_cursor) {
+		return false;
+	}
+	if (target_usec - player->last_dts_usec <= REPLAY_PLAYER_SKIP_LAG_USEC) {
+		return false;
+	}
+	if (player->last_skip_ns && os_gettime_ns() - player->last_skip_ns < REPLAY_PLAYER_SKIP_INTERVAL_NS) {
+		return false;
+	}
+	return true;
+}
+
+/* Abandons the undecoded packets before target_usec and resumes decoding at the
+ * last keyframe before it, so a rate faster than the decoder can produce still
+ * tracks the wall clock. Only a keyframe that is actually due is used, and only
+ * one ahead of the frame decoded last: playback never holds for a future frame
+ * and never appears to rewind. The queued frames are kept; they are all older
+ * than the new position and the panel drops them as they are behind its target. */
+static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_usec)
+{
+	/* Stamped even when the jump is not taken, so a run of packets that cannot
+	 * be skipped does not repeat the timeline lookup on every decode. */
+	player->last_skip_ns = os_gettime_ns();
+
+	size_t ordinal = 0;
+	struct replay_buffer_keyframe_info info;
+	if (!replay_buffer_cache_find_prev_keyframe(player->cache, target_usec, &ordinal) ||
+	    !replay_buffer_cache_get_keyframe_info(player->cache, ordinal, &info)) {
+		return;
+	}
+	if (info.dts_usec <= player->last_dts_usec) {
+		/* The packets between here and the target are already being decoded
+		 * faster than a jump of one GOP would help; carry on in order. */
+		return;
+	}
+
+	uint64_t index = 0;
+	struct encoder_packet keyframe;
+	if (!replay_buffer_cache_ref_keyframe_at(player->cache, info.dts_usec, &index, &keyframe)) {
+		return;
+	}
+
+	const int64_t pts_usec = player_pts_to_usec(keyframe.pts, keyframe.timebase_num, keyframe.timebase_den);
+	if (pts_usec != INT64_MIN) {
+		player->display_offset_usec = pts_usec - keyframe.dts_usec;
+	}
+	obs_encoder_packet_release(&keyframe);
+
+	if (player->decoder.decoder) {
+		avcodec_flush_buffers(player->decoder.decoder);
+	}
+
+	player->cursor = index;
+	player->have_cursor = true;
+	player->skip_before_usec = info.dts_usec;
+	player->last_dts_usec = info.dts_usec;
+	player->pin_progress_usec = info.dts_usec;
+
+	/* Moved under the lock stop() clears the pin with, so a stop that wins the
+	 * race cannot leave the cache pinned by this jump. */
+	pthread_mutex_lock(&player->mutex);
+	if (!player->stopping && !player->paused) {
+		replay_buffer_cache_set_pin(player->cache, info.dts_usec, INT64_MAX);
+	}
+	pthread_mutex_unlock(&player->mutex);
+}
+
 /* Decodes one buffered packet. Returns false when there was nothing to do (end
  * of the buffer or a missing packet). */
 static bool player_decode_one(replay_buffer_player_t *player)
@@ -1023,7 +1109,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		return true;
 	}
 
-	if (!decoder_open(player->encoder, player->cache, &player->decoder)) {
+	if (!decoder_open(player->encoder, player->cache, &player->decoder, 0)) {
 		obs_encoder_packet_release(&packet);
 		player_mark_at_end(player);
 		return false;
@@ -1142,12 +1228,17 @@ static void *player_thread(void *param)
 
 		const bool seek = player->seek_pending;
 		const int64_t seek_time_usec = player->seek_time_usec;
+		const int64_t target_usec = player->playback_target_usec;
 		player->seek_pending = false;
 		pthread_mutex_unlock(&player->mutex);
 
 		if (seek) {
 			player_begin(player, seek_time_usec);
 			continue;
+		}
+
+		if (player_skip_due(player, target_usec)) {
+			player_skip_ahead(player, target_usec);
 		}
 
 		if (!player_decode_one(player)) {
@@ -1188,6 +1279,7 @@ replay_buffer_player_t *replay_buffer_player_create(obs_encoder_t *video_encoder
 	player->cache = cache;
 	player->paused = true;
 	player->at_end = true;
+	player->playback_target_usec = INT64_MIN;
 
 	if (pthread_mutex_init(&player->mutex, NULL) != 0) {
 		goto fail_encoder;
@@ -1242,6 +1334,7 @@ void replay_buffer_player_stop(replay_buffer_player_t *player)
 	pthread_mutex_lock(&player->mutex);
 	player->paused = true;
 	player->seek_pending = false;
+	player->playback_target_usec = INT64_MIN;
 	player_clear_queue_locked(player);
 	player->at_end = true;
 	/* Released under the same lock the seek takes its pin with, so a seek that
@@ -1251,8 +1344,9 @@ void replay_buffer_player_stop(replay_buffer_player_t *player)
 	pthread_mutex_unlock(&player->mutex);
 }
 
-int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst, size_t capacity, uint32_t *width,
-				    uint32_t *height, size_t *size, int64_t *dts_usec)
+int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst, size_t capacity,
+				    int64_t target_usec, uint32_t *width, uint32_t *height, size_t *size,
+				    int64_t *dts_usec)
 {
 	if (!player || !width || !height || !size || !dts_usec) {
 		return REPLAY_PLAYBACK_FAILED;
@@ -1266,6 +1360,7 @@ int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst
 	int status = REPLAY_PLAYBACK_PENDING;
 
 	pthread_mutex_lock(&player->mutex);
+	player->playback_target_usec = target_usec;
 
 	if (player->queue_count > 0) {
 		struct replay_player_frame *frame = &player->queue[player->queue_head];

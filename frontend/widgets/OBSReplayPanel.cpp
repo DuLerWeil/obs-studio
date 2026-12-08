@@ -2237,6 +2237,7 @@ void OBSReplayPanel::PlaybackTick()
 		calldata_t query = {0};
 		calldata_set_int(&query, "capacity", 0);
 		calldata_set_ptr(&query, "dst", nullptr);
+		calldata_set_int(&query, "target_usec", target);
 		proc_handler_call(ph, REPLAY_PROC_PLAYER_NEXT_FRAME, &query);
 
 		const int status = (int)calldata_int(&query, "status");
@@ -2282,6 +2283,7 @@ void OBSReplayPanel::PlaybackTick()
 		calldata_t copy = {0};
 		calldata_set_int(&copy, "capacity", (long long)image.sizeInBytes());
 		calldata_set_ptr(&copy, "dst", image.bits());
+		calldata_set_int(&copy, "target_usec", target);
 		proc_handler_call(ph, REPLAY_PROC_PLAYER_NEXT_FRAME, &copy);
 		const int copyStatus = (int)calldata_int(&copy, "status");
 		calldata_free(&copy);

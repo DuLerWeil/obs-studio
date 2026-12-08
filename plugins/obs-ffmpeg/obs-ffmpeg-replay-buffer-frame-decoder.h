@@ -52,6 +52,9 @@ void replay_buffer_player_stop(replay_buffer_player_t *player);
 /* Queries or copies the next decoded frame. With dst == NULL and capacity == 0
  * only the timestamp and dimensions are reported, leaving the frame queued, so
  * the caller can decide whether it is due yet. A frame is only removed from the
- * queue when it is copied. */
-int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst, size_t capacity, uint32_t *width,
-				    uint32_t *height, size_t *size, int64_t *dts_usec);
+ * queue when it is copied. target_usec is the moment playback is due at; the
+ * player skips ahead through the buffer when the decoder cannot produce frames
+ * fast enough to reach it. Pass INT64_MIN when no moment is known. */
+int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst, size_t capacity,
+				    int64_t target_usec, uint32_t *width, uint32_t *height, size_t *size,
+				    int64_t *dts_usec);
