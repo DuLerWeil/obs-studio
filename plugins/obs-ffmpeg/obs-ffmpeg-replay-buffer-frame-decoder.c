@@ -1004,6 +1004,7 @@ static void player_mark_at_end(replay_buffer_player_t *player)
 {
 	pthread_mutex_lock(&player->mutex);
 	player->at_end = true;
+	replay_buffer_cache_clear_playback_pin(player->cache);
 	pthread_mutex_unlock(&player->mutex);
 }
 
@@ -1060,7 +1061,7 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
-	replay_buffer_cache_set_pin(player->cache, info.dts_usec, INT64_MAX);
+	replay_buffer_cache_set_playback_pin(player->cache, info.dts_usec);
 	pthread_mutex_unlock(&player->mutex);
 
 	uint64_t index = 0;
@@ -1116,7 +1117,7 @@ static void player_update_pin(replay_buffer_player_t *player, int64_t dts_usec)
 	}
 
 	player->pin_progress_usec = dts_usec;
-	replay_buffer_cache_set_pin_progress(player->cache, dts_usec);
+	replay_buffer_cache_set_playback_pin_progress(player->cache, dts_usec);
 }
 
 /* True when the decoded position has fallen far enough behind the moment the
@@ -1185,7 +1186,7 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	 * race cannot leave the cache pinned by this jump. */
 	pthread_mutex_lock(&player->mutex);
 	if (!player->stopping && !player->paused) {
-		replay_buffer_cache_set_pin(player->cache, info.dts_usec, INT64_MAX);
+		replay_buffer_cache_set_playback_pin(player->cache, info.dts_usec);
 	}
 	pthread_mutex_unlock(&player->mutex);
 }
@@ -1466,7 +1467,7 @@ void replay_buffer_player_stop(replay_buffer_player_t *player)
 	player->at_end = true;
 	/* Released under the same lock the seek takes its pin with, so a seek that
 	 * lost the race cannot leave the cache pinned afterwards. */
-	replay_buffer_cache_clear_pin(player->cache);
+	replay_buffer_cache_clear_playback_pin(player->cache);
 	pthread_cond_broadcast(&player->cond);
 	pthread_mutex_unlock(&player->mutex);
 }
@@ -1533,7 +1534,7 @@ void replay_buffer_player_destroy(replay_buffer_player_t *player)
 		pthread_join(player->thread, NULL);
 	}
 
-	replay_buffer_cache_clear_pin(player->cache);
+	replay_buffer_cache_clear_playback_pin(player->cache);
 	replay_buffer_frame_decoder_free_decoder(&player->decoder);
 	pthread_cond_destroy(&player->cond);
 	pthread_mutex_destroy(&player->mutex);

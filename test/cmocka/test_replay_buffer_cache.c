@@ -951,6 +951,53 @@ static void test_selection_start_follows_surviving_keyframes(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+/* Playback and selection export may overlap; their cache protection must
+ * advance and clear independently. */
+static void test_playback_and_export_pins_are_independent(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	for (int64_t t = 0; t <= 9000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	replay_buffer_cache_set_playback_pin(cache, 7000000);
+	replay_buffer_cache_set_pin(cache, 8000000, 9000000);
+
+	for (int64_t t = 10000000; t <= 12000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	/* Finishing the export must not release playback's older GOP. */
+	replay_buffer_cache_clear_pin(cache);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	/* Playback moves forward; the export still protects its own GOP. */
+	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+
+	/* Stopping playback must not release the export's protection either. */
+	replay_buffer_cache_clear_playback_pin(cache);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+
+	replay_buffer_cache_set_pin_progress(cache, 9000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 9000000);
+
+	replay_buffer_cache_destroy(cache);
+}
+
 static void test_reduced_limits_trim_existing_history(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -998,6 +1045,7 @@ int main(void)
 		cmocka_unit_test(test_small_max_time_degrades_to_gop_floor),
 		cmocka_unit_test(test_evicted_anchor_stops_resolving),
 		cmocka_unit_test(test_pin_protects_only_unwritten_gops),
+		cmocka_unit_test(test_playback_and_export_pins_are_independent),
 		cmocka_unit_test(test_pin_ignores_gops_before_export_start),
 		cmocka_unit_test(test_clear_resets_pin),
 		cmocka_unit_test(test_selection_start_follows_surviving_keyframes),

@@ -83,8 +83,13 @@ void replay_buffer_cache_set_pin(replay_buffer_cache_t *cache, int64_t start_use
 /* Advances the export write watermark (throttled by the mux thread). Trims
  * whatever the protection no longer needs. */
 void replay_buffer_cache_set_pin_progress(replay_buffer_cache_t *cache, int64_t dts_usec);
-/* Removes the protection and trims once. Safe to call when nothing is pinned. */
+/* Removes the export protection and trims once. Safe when nothing is pinned. */
 void replay_buffer_cache_clear_pin(replay_buffer_cache_t *cache);
+
+/* Independent open-ended protection for sequential playback. */
+void replay_buffer_cache_set_playback_pin(replay_buffer_cache_t *cache, int64_t start_usec);
+void replay_buffer_cache_set_playback_pin_progress(replay_buffer_cache_t *cache, int64_t dts_usec);
+void replay_buffer_cache_clear_playback_pin(replay_buffer_cache_t *cache);
 
 /* Drops all packets and keyframes, keeping the configured limits. Also resets
  * the drop counters and waits for a new video keyframe again. */

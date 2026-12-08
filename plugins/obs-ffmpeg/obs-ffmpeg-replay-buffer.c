@@ -78,14 +78,16 @@ struct replay_buffer_cache {
 	uint64_t dropped_keyframes;
 	uint64_t push_failures;
 
-	/* Protection for a running selection export: GOPs in [pin_start, pin_end]
-	 * that the writer has not reached yet cannot be retired, while everything
-	 * already written keeps following the normal limits. */
+	/* Protection for a running selection export. */
 	bool pin_active;
 	int64_t pin_start_usec;
 	int64_t pin_end_usec;
-	/* Write watermark of the export, advanced by the mux thread. */
 	int64_t pin_progress_usec;
+
+	/* Playback has an independent, open-ended pin. */
+	bool playback_pin_active;
+	int64_t playback_pin_start_usec;
+	int64_t playback_pin_progress_usec;
 };
 
 struct replay_buffer_snapshot {
@@ -276,19 +278,18 @@ static void cache_drop_front_gop(replay_buffer_cache_t *cache)
 	}
 }
 
-/* True when the front GOP still holds packets the running selection export has
- * not written yet. GOPs that end before the export start are not part of it and
- * stay evictable. */
-static bool cache_front_gop_pinned(const replay_buffer_cache_t *cache)
+/* True when the front GOP still holds packets protected by a pin. */
+static bool cache_front_gop_pinned(const replay_buffer_cache_t *cache, int64_t pin_start_usec,
+				   int64_t pin_end_usec, int64_t pin_progress_usec)
 {
 	const int64_t gop_start = cache_gop_at(cache, 0)->start_dts_usec;
-	if (gop_start < cache->pin_start_usec || gop_start > cache->pin_end_usec) {
+	if (gop_start < pin_start_usec || gop_start > pin_end_usec) {
 		return false;
 	}
 
 	const int64_t gop_end = cache_gop_count(cache) > 1 ? cache_gop_at(cache, 1)->start_dts_usec
 							   : cache->last_dts_usec;
-	return gop_end > cache->pin_progress_usec;
+	return gop_end > pin_progress_usec;
 }
 
 /* Two GOPs are always kept: one to serve as the start of an export, one to hold
@@ -325,9 +326,15 @@ static void cache_trim(replay_buffer_cache_t *cache)
 			break;
 		}
 
-		/* A GOP the running export still has to write must stay buffered;
-		 * written ones are retired by the same rules as everything else. */
-		if (cache->pin_active && cache_front_gop_pinned(cache)) {
+		/* Keep history needed by either an export or active playback. */
+		const bool export_pinned =
+			cache->pin_active && cache_front_gop_pinned(cache, cache->pin_start_usec, cache->pin_end_usec,
+								    cache->pin_progress_usec);
+		const bool playback_pinned =
+			cache->playback_pin_active &&
+			cache_front_gop_pinned(cache, cache->playback_pin_start_usec, INT64_MAX,
+					       cache->playback_pin_progress_usec);
+		if (export_pinned || playback_pinned) {
 			break;
 		}
 
@@ -434,6 +441,47 @@ void replay_buffer_cache_clear_pin(replay_buffer_cache_t *cache)
 	pthread_mutex_unlock(&cache->mutex);
 }
 
+void replay_buffer_cache_set_playback_pin(replay_buffer_cache_t *cache, int64_t start_usec)
+{
+	if (!cache) {
+		return;
+	}
+
+	pthread_mutex_lock(&cache->mutex);
+	cache->playback_pin_active = true;
+	cache->playback_pin_start_usec = start_usec;
+	cache->playback_pin_progress_usec = start_usec;
+	pthread_mutex_unlock(&cache->mutex);
+}
+
+void replay_buffer_cache_set_playback_pin_progress(replay_buffer_cache_t *cache, int64_t dts_usec)
+{
+	if (!cache) {
+		return;
+	}
+
+	pthread_mutex_lock(&cache->mutex);
+	if (cache->playback_pin_active && dts_usec > cache->playback_pin_progress_usec) {
+		cache->playback_pin_progress_usec = dts_usec;
+		cache_trim(cache);
+	}
+	pthread_mutex_unlock(&cache->mutex);
+}
+
+void replay_buffer_cache_clear_playback_pin(replay_buffer_cache_t *cache)
+{
+	if (!cache) {
+		return;
+	}
+
+	pthread_mutex_lock(&cache->mutex);
+	if (cache->playback_pin_active) {
+		cache->playback_pin_active = false;
+		cache_trim(cache);
+	}
+	pthread_mutex_unlock(&cache->mutex);
+}
+
 void replay_buffer_cache_clear(replay_buffer_cache_t *cache)
 {
 	if (!cache) {
@@ -456,6 +504,7 @@ void replay_buffer_cache_clear(replay_buffer_cache_t *cache)
 	cache->total_size = 0;
 	cache->need_keyframe = true;
 	cache->pin_active = false;
+	cache->playback_pin_active = false;
 	cache->dropped_packets = 0;
 	cache->dropped_bytes = 0;
 	cache->dropped_keyframes = 0;
