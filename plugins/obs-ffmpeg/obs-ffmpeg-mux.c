@@ -1212,6 +1212,8 @@ static void next_replay_playback_frame(void *data, calldata_t *cd)
 	const long long capacity_int = calldata_int(cd, "capacity");
 	const size_t capacity = capacity_int > 0 ? (size_t)capacity_int : 0;
 	uint8_t *dst = calldata_ptr(cd, "dst");
+	long long target_usec = INT64_MIN;
+	calldata_get_int(cd, "target_usec", &target_usec);
 	uint32_t width = 0;
 	uint32_t height = 0;
 	size_t size = 0;
@@ -1220,7 +1222,8 @@ static void next_replay_playback_frame(void *data, calldata_t *cd)
 
 	pthread_mutex_lock(&stream->replay_mutex);
 	if (stream->player) {
-		status = replay_buffer_player_next_frame(stream->player, dst, capacity, &width, &height, &size, &dts_usec);
+		status = replay_buffer_player_next_frame(stream->player, dst, capacity, (int64_t)target_usec, &width,
+							 &height, &size, &dts_usec);
 	}
 	pthread_mutex_unlock(&stream->replay_mutex);
 
@@ -1397,8 +1400,8 @@ static void *replay_create(obs_data_t *settings, obs_output_t *output)
 	proc_handler_add(ph, "void " REPLAY_PROC_PLAYER_STOP "()", stop_replay_playback, stream);
 	proc_handler_add(ph,
 			 "void " REPLAY_PROC_PLAYER_NEXT_FRAME
-			 "(int capacity, in ptr dst, out int status, out int width, out int height, out int size, "
-			 "out int dts_usec)",
+			 "(int capacity, in ptr dst, int target_usec, out int status, out int width, out int height, "
+			 "out int size, out int dts_usec)",
 			 next_replay_playback_frame, stream);
 
 	signal_handler_t *sh = obs_output_get_signal_handler(output);
