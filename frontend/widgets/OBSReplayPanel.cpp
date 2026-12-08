@@ -1064,12 +1064,13 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	playbackTimer_.setInterval(16);
 	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
 
-	/* OBSBasic.ui declares the strip as hidden; only Start() brings it back. The
-	 * compactness rules need the final width, which the first layout pass
-	 * provides, so re-run them once the event loop has sized the panel. */
+	/* The panel keeps its row in the preview grid for the whole session; folding
+	 * it is what gives the space back, so a collapsed panel is simply zero height
+	 * instead of a hidden widget. The compactness rules need the final width,
+	 * which the first layout pass provides, so re-run them once the event loop
+	 * has sized the panel. */
 	UpdateCollapsedState();
 	QTimer::singleShot(0, this, [this]() { UpdateCompactness(); });
-	hide();
 }
 
 void OBSReplayPanel::SetContext(OBSBasic *main, OBSQTDisplay *preview)
@@ -1137,7 +1138,8 @@ void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget 
 
 	if (speedCombo_) {
 		/* Playback speed; the player is muted, so this only scales the wall clock
-		 * the frames are paced against. The items are declared in OBSBasic.ui. */
+		 * the frames are paced against. The items are declared in
+		 * OBSReplayControls.ui. */
 		speedCombo_->setCurrentIndex(1);
 		speedCombo_->setFocusPolicy(Qt::NoFocus);
 		speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
@@ -1151,9 +1153,9 @@ void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget 
 	}
 
 	connect(collapseButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleCollapsed);
-	/* Same as the strip: it belongs to the preview's control row, so it starts
-	 * hidden and ShowPanel() keeps it in step. */
-	collapseButton_->setVisible(false);
+	/* The fold button is the one control that is always on screen, so it can
+	 * stay visible while the strip and the rest of the group are folded away. */
+	collapseButton_->setVisible(true);
 	UpdateCollapseButtonSize();
 }
 
@@ -1251,6 +1253,10 @@ void OBSReplayPanel::changeEvent(QEvent *event)
 		/* The chevron is a cached raster of a theme glyph, so it has to be
 		 * rebuilt with the new theme's colors instead of keeping the old ones. */
 		ApplyCollapseIcon();
+	} else if (event->type() == QEvent::StyleChange) {
+		/* A new sheet can give the preview row a different height, so refit the
+		 * chevron once the whole tree has been re-polished. */
+		QTimer::singleShot(0, this, [this]() { UpdateCollapseButtonSize(); });
 	}
 }
 
@@ -1267,12 +1273,11 @@ void OBSReplayPanel::Start()
 	positionUsec_ = 0;
 	timeline_->ResetZoom();
 
-	/* Starting the replay buffer is what puts the strip on screen, and stopping
-	 * it is what takes the strip away again: the panel keeps its place in the
-	 * preview column for the whole session, whether or not the cache holds a
-	 * keyframe yet. */
+	/* Starting the replay buffer unfolds the timeline row and puts the control
+	 * strip on screen; stopping it folds the timeline and hides the strip
+	 * again, while the fold button stays visible either way. */
+	collapsed_ = false;
 	UpdateCollapsedState();
-	ShowPanel(true);
 	infoTimer_.start();
 	RefreshInfo();
 }
@@ -1281,6 +1286,9 @@ void OBSReplayPanel::Stop()
 {
 	visible_ = false;
 	PausePlayback();
+	/* Stopping the buffer folds the timeline row and hides the control strip;
+	 * only the fold button stays on screen. */
+	collapsed_ = true;
 	HidePanel();
 }
 
@@ -1493,34 +1501,6 @@ void OBSReplayPanel::RenderReviewFrame(uint32_t cx, uint32_t cy)
 	gs_viewport_pop();
 }
 
-void OBSReplayPanel::ShowPanel(bool show)
-{
-	const bool changed = isHidden() == show;
-	setVisible(show);
-	if (show && changed) {
-		/* Showing the strip changes its height hint, and the fold button can only
-		 * take its final size once the preview row is laid out. */
-		UpdatePanelHeight();
-		UpdateCollapseButtonSize();
-	}
-	/* The fold button and the rate/go-live/export group live in the preview's own
-	 * control row, so they have to follow the panel explicitly instead of being
-	 * hidden along with it. */
-	if (collapseButton_) {
-		collapseButton_->setVisible(show);
-	}
-	if (!show) {
-		if (speedCombo_)
-			speedCombo_->setVisible(false);
-		if (saveAllButton_)
-			saveAllButton_->setVisible(false);
-		if (goLiveButton_)
-			goLiveButton_->setVisible(false);
-		if (exportButton_)
-			exportButton_->setVisible(false);
-	}
-}
-
 void OBSReplayPanel::HidePanel()
 {
 	infoTimer_.stop();
@@ -1541,10 +1521,10 @@ void OBSReplayPanel::HidePanel()
 		exportAction_->setEnabled(false);
 
 	/* Stop() must leave the canvas showing the live program again even when
-	 * the panel itself is hidden right after this. */
+	 * the panel is folded right after this. */
 	SetReviewActive(false);
 
-	ShowPanel(false);
+	UpdateCollapsedState();
 }
 
 void OBSReplayPanel::UpdatePanelHeight()
@@ -1581,25 +1561,25 @@ void OBSReplayPanel::UpdateCompactness()
 	 * is the primary control. It sits in the preview's control row, so it also
 	 * waits for a running session. */
 	if (speedCombo_)
-		speedCombo_->setVisible(Reviewing() && expanded && this->width() >= 440);
+		speedCombo_->setVisible(Reviewing() && this->width() >= 440);
 }
 
 void OBSReplayPanel::UpdateCollapsedState()
 {
 	ApplyCollapseIcon();
 
+	/* Only the timeline row folds. The buttons in the preview's control row stay
+	 * on screen for the whole session, no matter how the timeline is folded. */
 	timeline_->setVisible(!collapsed_);
 	prevButton_->setVisible(!collapsed_);
 	nextButton_->setVisible(!collapsed_);
 	playButton_->setVisible(!collapsed_);
-	/* These live in the preview's control row and start hidden, so they also wait
-	 * for a running session. The rate picker follows UpdateCompactness() below. */
 	if (saveAllButton_)
-		saveAllButton_->setVisible(visible_ && !collapsed_);
+		saveAllButton_->setVisible(visible_);
 	if (exportButton_)
-		exportButton_->setVisible(visible_ && !collapsed_);
+		exportButton_->setVisible(visible_);
 	if (goLiveButton_)
-		goLiveButton_->setVisible(visible_ && !collapsed_);
+		goLiveButton_->setVisible(visible_);
 
 	/* The transient export status lives in the timeline row, so it folds with it. */
 	cacheLabel_->setVisible(!collapsed_ && exportRunning_);
@@ -1627,6 +1607,8 @@ void OBSReplayPanel::UpdateSecondaryTextColors()
 
 void OBSReplayPanel::ToggleCollapsed()
 {
+	/* Folds or unfolds the timeline row only; the buttons in the preview's
+	 * control row and the running replay buffer are left alone. */
 	collapsed_ = !collapsed_;
 	UpdateCollapsedState();
 }

@@ -1311,6 +1311,32 @@ OBSReplayPanel QToolButton:disabled,
     border-color: transparent;
 }
 
+/* The replay strip shares its row with the horizontal scroll bar, so its
+ * buttons drop the generic tool button padding and keep the glyph inside a box
+ * two pixels smaller than the theme's icon base; that is what keeps the whole
+ * row at the bar's height instead of growing past it. */
+
+OBSReplayControls QToolButton {
+    min-height: calc(var(--icon_base) - 2px);
+    max-height: calc(var(--icon_base) - 2px);
+    padding: 0px;
+    background: transparent;
+    border: var(--highlight_width) solid transparent;
+    border-radius: var(--border_radius_small);
+    icon-size: calc(var(--icon_base) - 4px);
+}
+
+OBSReplayControls QToolButton:hover,
+OBSReplayControls QToolButton:focus,
+OBSReplayControls QToolButton:pressed {
+    background: transparent;
+    border-color: var(--primary_lighter);
+}
+
+OBSReplayControls QToolButton:disabled {
+    border-color: transparent;
+}
+
 QComboBox:editable:hover {
     background-color: var(--input_bg_hover);
     border-color: var(--input_border_hover);

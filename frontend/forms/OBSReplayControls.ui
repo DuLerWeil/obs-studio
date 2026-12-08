@@ -1,0 +1,137 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>OBSReplayControls</class>
+ <widget class="QWidget" name="OBSReplayControls">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>160</width>
+    <height>16</height>
+   </rect>
+  </property>
+  <property name="sizePolicy">
+   <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+    <horstretch>0</horstretch>
+    <verstretch>0</verstretch>
+   </sizepolicy>
+  </property>
+  <layout class="QHBoxLayout" name="replayControlsLayout">
+   <property name="spacing">
+    <number>2</number>
+   </property>
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QComboBox" name="replaySpeedCombo">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <item>
+      <property name="text">
+       <string>0.5x</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>1x</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>2x</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>4x</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>8x</string>
+      </property>
+     </item>
+     <item>
+      <property name="text">
+       <string>16x</string>
+      </property>
+     </item>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="replayGoLiveButton">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <property name="autoRaise">
+      <bool>true</bool>
+     </property>
+     <property name="class" stdset="0">
+      <string>replay-icon</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="replaySaveAllButton">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <property name="autoRaise">
+      <bool>true</bool>
+     </property>
+     <property name="class" stdset="0">
+      <string>replay-icon</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="replayExportButton">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <property name="autoRaise">
+      <bool>true</bool>
+     </property>
+     <property name="class" stdset="0">
+      <string>replay-icon</string>
+     </property>
+    </widget>
+   </item>
+   <item>
+    <widget class="QToolButton" name="replayCollapseButton">
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <property name="autoRaise">
+      <bool>true</bool>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

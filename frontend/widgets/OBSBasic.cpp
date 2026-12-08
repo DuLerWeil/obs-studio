@@ -47,6 +47,7 @@
 #endif
 #include <widgets/AudioMixer.hpp>
 #include <widgets/OBSProjector.hpp>
+#include <widgets/OBSReplayControls.hpp>
 #include <widgets/OBSReplayPanel.hpp>
 
 #include <OBSStudioAPI.hpp>
@@ -143,22 +144,23 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	/* The replay strip and its fold button are ordinary widgets of OBSBasic.ui:
 	 * the strip is its own row of the preview grid, in the same column as the
 	 * preview's control row so the two keep the same width and the strip hangs
-	 * directly under it, and the button ends that control row next to the
-	 * horizontal scroll bar. The rate picker and the export-all, go-live and
-	 * export-selection buttons sit in that same row, in front of the button.
-	 * Nothing is inserted into the preview layout from here; the panel is only told
-	 * what it works with. Its own control row is declared in OBSReplayPanel.ui,
-	 * which the panel sets up itself. */
+	 * directly under it. The fold button, the rate picker and the export-all,
+	 * go-live and export-selection buttons are declared in OBSReplayControls.ui
+	 * and hang off the horizontal scroll bar, and the timeline row is declared in
+	 * OBSReplayPanel.ui. Both forms are embedded by OBSBasic.ui; nothing is
+	 * inserted into the preview layout from here, the panel is only told what it
+	 * works with. */
 	ui->replayPanel->SetContext(this, ui->preview);
 	replayPanel = ui->replayPanel;
-	ui->replayPanel->SetPreviewRowControls(ui->replayCollapseButton, ui->previewScalingMode,
-					       ui->replaySpeedCombo, ui->replaySaveAllButton,
-					       ui->replayGoLiveButton, ui->replayExportButton);
-	/* The zoom buttons ask the style for a taller row than the compact bar the
-	 * replay panel uses, so a window with height to spare makes that bar grow
-	 * when no replay buffer is running. Pinning the row to the icon height
-	 * keeps the strip the same in both cases. */
-	ui->previewXContainer->setFixedHeight(PreviewControlsHeight());
+	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(), ui->previewScalingMode,
+					       ui->replayControls->SpeedCombo(),
+					       ui->replayControls->SaveAllButton(),
+					       ui->replayControls->GoLiveButton(),
+					       ui->replayControls->ExportButton());
+	/* The replay strip sits beside the horizontal scroll bar, so it must never
+	 * make the control row taller than the bar. Only the strip is pinned; the
+	 * zoom controls and the bar keep their own height. */
+	ui->replayControls->SetRowHeight(PreviewControlsHeight());
 	connect(this, &OBSBasic::ReplayBufStarted, ui->replayPanel, &OBSReplayPanel::Start);
 	connect(this, &OBSBasic::ReplayBufStopping, ui->replayPanel, &OBSReplayPanel::Stop);
 	connect(this, &OBSBasic::ReplayBufStopped, ui->replayPanel, &OBSReplayPanel::Stop);
@@ -1662,23 +1664,20 @@ bool OBSBasic::nativeEvent(const QByteArray &, void *message, qintptr *)
 
 int OBSBasic::PreviewControlsHeight()
 {
-	/* The strip takes its height from the replay icon buttons, not from the
-	 * zoom buttons: the latter's style padding asks for a much taller row,
-	 * which a window with height to spare hands to this bar as soon as no
-	 * replay buffer is running. Matching the icons keeps it the same height
-	 * in both cases. */
-	ui->replayExportButton->ensurePolished();
-	return ui->replayExportButton->sizeHint().height();
+	/* The replay strip shares its row with the horizontal scroll bar, so it
+	 * takes the bar's height and never adds to the row. */
+	ui->previewXScrollBar->ensurePolished();
+	return ui->previewXScrollBar->sizeHint().height();
 }
 
 void OBSBasic::changeEvent(QEvent *event)
 {
 	if (event->type() == QEvent::StyleChange) {
-		/* A new sheet can give the controls a different height, so remeasure
-		 * the row once the whole widget tree has been re-polished. */
+		/* A new sheet can give the scroll bar a different thickness, so remeasure
+		 * the replay strip once the whole widget tree has been re-polished. */
 		QTimer::singleShot(0, this, [this]() {
-			if (ui->previewXContainer)
-				ui->previewXContainer->setFixedHeight(PreviewControlsHeight());
+			if (ui->replayControls)
+				ui->replayControls->SetRowHeight(PreviewControlsHeight());
 		});
 	}
 

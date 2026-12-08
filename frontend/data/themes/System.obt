@@ -476,6 +476,25 @@ OBSReplayPanel QToolButton,
     padding: 2px;
 }
 
+/* The replay strip shares its row with the horizontal scroll bar: keep its
+ * buttons compact so the row stays at the bar's height. */
+
+OBSReplayControls QToolButton#replayGoLiveButton,
+OBSReplayControls QToolButton#replaySaveAllButton,
+OBSReplayControls QToolButton#replayExportButton,
+OBSReplayControls QToolButton#replayCollapseButton {
+    min-height: 14px;
+    max-height: 14px;
+    padding: 0px;
+    icon-size: 12px;
+}
+
+OBSReplayControls QComboBox#replaySpeedCombo {
+    height: 14px;
+    max-height: 14px;
+    padding: 0px 2px;
+}
+
 /* Primary Control Button Checked Coloring */
 #streamButton:!hover:!pressed.state-active,
 #recordButton:!hover:!pressed.state-active,

@@ -436,115 +436,13 @@
                 </spacer>
                </item>
                <item>
-                <widget class="QComboBox" name="replaySpeedCombo">
-                 <property name="visible">
-                  <bool>false</bool>
-                 </property>
-                 <property name="focusPolicy">
-                  <enum>Qt::FocusPolicy::NoFocus</enum>
-                 </property>
-                 <item>
-                  <property name="text">
-                   <string>0.5x</string>
-                  </property>
-                 </item>
-                 <item>
-                  <property name="text">
-                   <string>1x</string>
-                  </property>
-                 </item>
-                 <item>
-                  <property name="text">
-                   <string>2x</string>
-                  </property>
-                 </item>
-                 <item>
-                  <property name="text">
-                   <string>4x</string>
-                  </property>
-                 </item>
-                 <item>
-                  <property name="text">
-                   <string>8x</string>
-                  </property>
-                 </item>
-                 <item>
-                  <property name="text">
-                   <string>16x</string>
-                  </property>
-                 </item>
-                </widget>
-               </item>
-               <item>
-                <widget class="QToolButton" name="replayGoLiveButton">
-                 <property name="visible">
-                  <bool>false</bool>
-                 </property>
-                 <property name="focusPolicy">
-                  <enum>Qt::FocusPolicy::NoFocus</enum>
-                 </property>
-                 <property name="autoRaise">
-                  <bool>true</bool>
-                 </property>
-                 <property name="class" stdset="0">
-                  <string>replay-icon</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QToolButton" name="replaySaveAllButton">
-                 <property name="visible">
-                  <bool>false</bool>
-                 </property>
-                 <property name="focusPolicy">
-                  <enum>Qt::FocusPolicy::NoFocus</enum>
-                 </property>
-                 <property name="autoRaise">
-                  <bool>true</bool>
-                 </property>
-                 <property name="class" stdset="0">
-                  <string>replay-icon</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QToolButton" name="replayExportButton">
-                 <property name="visible">
-                  <bool>false</bool>
-                 </property>
-                 <property name="focusPolicy">
-                  <enum>Qt::FocusPolicy::NoFocus</enum>
-                 </property>
-                 <property name="autoRaise">
-                  <bool>true</bool>
-                 </property>
-                 <property name="class" stdset="0">
-                  <string>replay-icon</string>
-                 </property>
-                </widget>
-               </item>
-               <item>
-                <widget class="QToolButton" name="replayCollapseButton">
-                 <property name="visible">
-                  <bool>false</bool>
-                 </property>
-                 <property name="focusPolicy">
-                  <enum>Qt::FocusPolicy::NoFocus</enum>
-                 </property>
-                 <property name="autoRaise">
-                  <bool>true</bool>
-                 </property>
-                </widget>
+                <widget class="OBSReplayControls" name="replayControls"/>
                </item>
               </layout>
              </widget>
             </item>
             <item row="3" column="1">
-             <widget class="OBSReplayPanel" name="replayPanel">
-              <property name="visible">
-               <bool>false</bool>
-              </property>
-             </widget>
+             <widget class="OBSReplayPanel" name="replayPanel"/>
             </item>
             <item row="1" column="2">
              <widget class="QScrollBar" name="previewYScrollBar">
@@ -2397,6 +2295,11 @@
    <class>OBSReplayPanel</class>
    <extends>QWidget</extends>
    <header>widgets/OBSReplayPanel.hpp</header>
+  </customwidget>
+  <customwidget>
+   <class>OBSReplayControls</class>
+   <extends>QWidget</extends>
+   <header>widgets/OBSReplayControls.hpp</header>
   </customwidget>
  </customwidgets>
  <resources>

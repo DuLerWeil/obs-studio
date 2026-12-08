@@ -135,11 +135,12 @@ private:
 	bool hovering_ = false;
 };
 
-/* Replay controls docked in the preview column, in their own row of the preview
- * grid directly under the preview's control row and sharing its width. Both the
- * panel and its fold button are ordinary widgets of OBSBasic.ui, so the layout is
- * complete before the window is shown; the panel is displayed and hidden only when
- * the replay buffer starts and stops, and never covers the program output. */
+/* Replay timeline docked in the preview column, in its own row of the preview
+ * grid directly under the preview's control row and sharing its width. The row is
+ * declared in OBSReplayPanel.ui and embedded by OBSBasic.ui, so the layout is
+ * complete before the window is shown. The panel keeps its row for the whole
+ * session and folds to zero height instead of being hidden, and it never covers
+ * the program output. */
 class OBSReplayPanel : public QWidget {
 	Q_OBJECT
 
@@ -153,8 +154,8 @@ public:
 	void SetContext(OBSBasic *main, OBSQTDisplay *preview);
 	/* Hands over the widgets that live in the preview's control row: the fold
 	 * button, its size reference, the rate picker, and the export-all, go-live and
-	 * export-selection buttons placed beside it. They belong to OBSBasic.ui and are
-	 * only driven from here. */
+	 * export-selection buttons placed beside it. They belong to OBSReplayControls.ui
+	 * and are only driven from here. */
 	void SetPreviewRowControls(QToolButton *collapseButton, QWidget *reference, QComboBox *speedCombo,
 				   QToolButton *saveAllButton, QToolButton *goLiveButton,
 				   QToolButton *exportButton);
@@ -188,7 +189,6 @@ private slots:
 private:
 	bool Active() const;
 	bool Reviewing() const;
-	void ShowPanel(bool show);
 	/* Rebuild the fold chevron at the size the control row can hold. */
 	void ApplyCollapseIcon();
 	void UpdateCollapseButtonSize();
@@ -301,6 +301,9 @@ private:
 	bool followLive_ = true;
 	bool fullFramePending_ = false;
 	bool exportRunning_ = false;
-	bool collapsed_ = false;
+	/* The timeline row starts folded; the preview's control-row buttons follow
+	 * visible_ instead. The fold button only toggles this row and never touches
+	 * the buffer. */
+	bool collapsed_ = true;
 	bool visible_ = false;
 };
