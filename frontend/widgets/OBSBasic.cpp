@@ -86,7 +86,6 @@ extern std::string opt_starting_collection;
 
 extern bool safe_mode;
 extern bool opt_start_recording;
-extern bool opt_start_replaybuffer;
 extern bool opt_start_virtualcam;
 
 extern volatile long insideEventLoop;
