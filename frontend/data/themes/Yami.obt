@@ -1278,6 +1278,53 @@ QDateTimeEdit::down-arrow {
     width: 100%;
 }
 
+/* Replay panel: the playback speed picker follows the preview scaling picker,
+ * and the flat icon buttons follow the source list expand/collapse toggle, so
+ * the strip reads as preview chrome rather than as a toolbar. */
+
+OBSReplayPanel QComboBox {
+    background: transparent;
+    color: var(--text_muted);
+    font-size: var(--font_xsmall);
+    height: 14px;
+    max-height: 14px;
+    padding: 0px var(--input_text_padding);
+    margin: 0;
+    border: 1px solid var(--grey6);
+    border-radius: 0;
+}
+
+OBSReplayPanel QComboBox:hover,
+OBSReplayPanel QComboBox:focus {
+    border-color: var(--input_border_hover);
+}
+
+OBSReplayPanel QComboBox:on {
+    background-color: var(--input_bg_focus);
+    border-color: var(--input_border_focus);
+}
+
+OBSReplayPanel QToolButton {
+    min-height: var(--icon_base);
+    max-height: var(--icon_base);
+    background: transparent;
+    border: var(--highlight_width) solid transparent;
+    border-radius: var(--border_radius);
+}
+
+OBSReplayPanel QToolButton:hover,
+OBSReplayPanel QToolButton:focus,
+OBSReplayPanel QToolButton:pressed,
+OBSReplayPanel QToolButton:pressed:hover {
+    background: transparent;
+    border-color: var(--primary_lighter);
+}
+
+OBSReplayPanel QToolButton:disabled {
+    background: transparent;
+    border-color: transparent;
+}
+
 QComboBox:editable:hover {
     background-color: var(--input_bg_hover);
     border-color: var(--input_border_hover);

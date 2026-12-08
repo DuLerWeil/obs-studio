@@ -1,6 +1,7 @@
 #include "OBSReplayPanel.hpp"
 
 #include "OBSBasic.hpp"
+#include "ui_OBSReplayPanel.h"
 
 #include <obs-frontend-api.h>
 #include <obs-replay-interface.h>
@@ -43,8 +44,6 @@ constexpr int kPanelSpacing = 4;
  * never clipped when the UI is scaled up. */
 constexpr int kEdgeMargin = 2;
 constexpr int kLabelGap = 2;
-/* Space between the outer buttons of the timeline row and the panel edge. */
-constexpr int kRowSideMargin = 12;
 /* A clip has to be a real span: shorter than this is treated as a mis-click. */
 constexpr int64_t kMinSelectionUsec = 200000;
 /* Vertical breathing room above and below the two rows. Folded away with them,
@@ -1000,107 +999,83 @@ void OBSReplayTimeline::leaveEvent(QEvent *event)
 /* Docked panel                                                              */
 /* ------------------------------------------------------------------------- */
 
-OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent)
+OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OBSReplayPanel)
 {
-	setObjectName(QStringLiteral("replayPanel"));
 	/* The panel is a widget of OBSBasic.ui: it has its own row in the preview grid,
 	 * directly under the preview's control row, so it never covers the program
 	 * output and needs no native window of its own. It may be squeezed when the
-	 * column is short, but never grows past the height of its own rows. */
+	 * column is short, but never grows past the height of its own rows. Its control
+	 * row is declared in OBSReplayPanel.ui. */
+	ui->setupUi(this);
+
 	setAutoFillBackground(false);
 	setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
-	/* The scale and its two markers carry the timing, so the only text left is
-	 * the transient export status. */
-	cacheLabel_ = new QLabel(this);
-	cacheLabel_->hide();
-
-	UpdateSecondaryTextColors();
+	/* Alias the widgets the form just created; they stay owned by the panel. */
+	cacheLabel_ = ui->replayCacheLabel;
+	timeline_ = ui->replayTimeline;
+	prevButton_ = ui->replayPrevButton;
+	nextButton_ = ui->replayNextButton;
+	playButton_ = ui->replayPlayButton;
+	speedCombo_ = ui->replaySpeedCombo;
+	goLiveButton_ = ui->replayGoLiveButton;
+	exportButton_ = ui->replayExportButton;
+	saveButton_ = ui->replaySaveButton;
 
 	const int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
 	/* The row sits under the preview, so its icons stay one step smaller than the
 	 * preview's own controls. */
 	const int navIconSize = qMax(10, iconSize - 4);
-
-	auto makeButton = [this](const QIcon &icon, int size) {
-		QToolButton *button = new QToolButton(this);
-		button->setAutoRaise(true);
-		button->setFocusPolicy(Qt::NoFocus);
-		button->setIconSize(QSize(size, size));
-		button->setIcon(icon);
-		return button;
-	};
+	const QSize navIcon(navIconSize, navIconSize);
 
 	/* One icon family for the whole strip: the theme's own media glyphs, so the
 	 * steps, the saves and "go live" share stroke weight and corner rounding
 	 * instead of mixing Qt's filled pixmaps with outline SVGs. */
-	prevButton_ = makeButton(ThemeIcon("media/media_previous.svg"), navIconSize);
-	nextButton_ = makeButton(ThemeIcon("media/media_next.svg"), navIconSize);
-
-	/* Muted sequential playback. The glyph turns into a pause mark while the
-	 * frames are running; UpdatePlayButton() picks it. */
-	playButton_ = makeButton(ThemeIcon("media/media_play.svg"), navIconSize);
-	connect(playButton_, &QToolButton::clicked, this, &OBSReplayPanel::TogglePlayback);
-
-	/* Playback speed; the player is muted, so this only scales the wall clock
-	 * the frames are paced against. */
-	speedCombo_ = new QComboBox(this);
-	speedCombo_->addItem(QStringLiteral("0.5x"));
-	speedCombo_->addItem(QStringLiteral("1x"));
-	speedCombo_->addItem(QStringLiteral("2x"));
-	speedCombo_->setCurrentIndex(1);
-	speedCombo_->setFocusPolicy(Qt::NoFocus);
-	speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-	connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-		&OBSReplayPanel::PlaybackSpeedChanged);
-
-	/* Two states: pause the live view where it is, or jump back to the newest
-	 * frame; UpdateGoLiveState() picks the glyph. */
-	goLiveButton_ = makeButton(ThemeIcon("media/media_pause.svg"), navIconSize);
-
-	/* Two explicit buttons replace the old options menu: exporting the whole
-	 * buffer and exporting the marked clip. Their icons share the save arrow and
-	 * tray; a full bar marks the whole buffer, framing corners mark a selection. */
-	saveButton_ = makeButton(ThemeIcon("replay-save-all.svg"), navIconSize);
-	connect(saveButton_, &QToolButton::clicked, this, &OBSReplayPanel::SaveReplay);
+	prevButton_->setIconSize(navIcon);
+	prevButton_->setIcon(ThemeIcon("media/media_previous.svg"));
+	nextButton_->setIconSize(navIcon);
+	nextButton_->setIcon(ThemeIcon("media/media_next.svg"));
+	playButton_->setIconSize(navIcon);
+	playButton_->setIcon(ThemeIcon("media/media_play.svg"));
+	goLiveButton_->setIconSize(navIcon);
+	goLiveButton_->setIcon(ThemeIcon("media/media_pause.svg"));
+	saveButton_->setIconSize(navIcon);
+	saveButton_->setIcon(ThemeIcon("replay-save-all.svg"));
 
 	exportAction_ = new QAction(QTStr("Basic.Main.Preview.Replay.ExportSelection"), this);
 	exportAction_->setEnabled(false);
 	exportAction_->setIcon(ThemeIcon("replay-save-selection.svg"));
 	connect(exportAction_, &QAction::triggered, this, &OBSReplayPanel::ExportSelection);
-
-	exportButton_ = new QToolButton(this);
-	exportButton_->setAutoRaise(true);
-	exportButton_->setFocusPolicy(Qt::NoFocus);
-	exportButton_->setIconSize(QSize(navIconSize, navIconSize));
+	exportButton_->setIconSize(navIcon);
 	exportButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
 	exportButton_->setDefaultAction(exportAction_);
 
-	timeline_ = new OBSReplayTimeline(this);
+	/* Playback speed; the player is muted, so this only scales the wall clock the
+	 * frames are paced against. The items are declared in the ui. The shared row
+	 * height and the compact padding come from the theme, which keeps the picker
+	 * level with the flat icon buttons beside it. */
+	speedCombo_->setCurrentIndex(1);
+	speedCombo_->setFocusPolicy(Qt::NoFocus);
+	speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+	speedCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+	connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+		&OBSReplayPanel::PlaybackSpeedChanged);
 
-	/* The scale takes the whole left side and every control is grouped at the
-	 * right end: keyframe steps, live pause/resume, export the marked clip,
-	 * export the whole buffer. */
-	auto *timelineRow = new QHBoxLayout;
-	/* Keep the outer icons off the window edge; the scale fills what is left. */
-	timelineRow->setContentsMargins(kRowSideMargin, 0, kRowSideMargin, 0);
-	timelineRow->setSpacing(4);
-	timelineRow->addWidget(timeline_, 1);
-	timelineRow->addWidget(cacheLabel_);
-	timelineRow->addWidget(prevButton_);
-	timelineRow->addWidget(nextButton_);
-	timelineRow->addWidget(playButton_);
-	timelineRow->addWidget(speedCombo_);
-	timelineRow->addWidget(goLiveButton_);
-	timelineRow->addWidget(exportButton_);
-	timelineRow->addWidget(saveButton_);
+	cacheLabel_->hide();
+	UpdateSecondaryTextColors();
 
-	auto *layout = new QVBoxLayout(this);
-	/* No side margins: the panel is docked directly under the preview column
-	 * and has to line up with the zoom row and the scroll bars above it. */
-	layout->setContentsMargins(0, kPanelTopMargin, 0, kPanelBottomMargin);
-	layout->setSpacing(kPanelSpacing);
-	layout->addLayout(timelineRow);
+	/* The timeline fills the left of the row while the buttons stay fixed-width. */
+	ui->replayTimelineRow->setStretch(0, 1);
+
+	connect(timeline_, &OBSReplayTimeline::PositionChanged, this, &OBSReplayPanel::PositionChanged);
+	connect(timeline_, &OBSReplayTimeline::SelectionChanged, this, &OBSReplayPanel::SelectionChanged);
+	connect(timeline_, &OBSReplayTimeline::GoLiveRequested, this, &OBSReplayPanel::GoLive);
+	connect(timeline_, &OBSReplayTimeline::MarkerDoubleClicked, this, &OBSReplayPanel::MarkerDoubleClicked);
+	connect(goLiveButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleLivePause);
+	connect(prevButton_, &QToolButton::clicked, this, &OBSReplayPanel::PreviousKeyframe);
+	connect(nextButton_, &QToolButton::clicked, this, &OBSReplayPanel::NextKeyframe);
+	connect(playButton_, &QToolButton::clicked, this, &OBSReplayPanel::TogglePlayback);
+	connect(saveButton_, &QToolButton::clicked, this, &OBSReplayPanel::SaveReplay);
 
 	infoTimer_.setInterval(1000);
 	connect(&infoTimer_, &QTimer::timeout, this, &OBSReplayPanel::RefreshInfo);
@@ -1116,18 +1091,11 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent)
 	playbackTimer_.setInterval(16);
 	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
 
-	connect(timeline_, &OBSReplayTimeline::PositionChanged, this, &OBSReplayPanel::PositionChanged);
-	connect(timeline_, &OBSReplayTimeline::SelectionChanged, this, &OBSReplayPanel::SelectionChanged);
-	connect(timeline_, &OBSReplayTimeline::GoLiveRequested, this, &OBSReplayPanel::GoLive);
-	connect(timeline_, &OBSReplayTimeline::MarkerDoubleClicked, this, &OBSReplayPanel::MarkerDoubleClicked);
-	connect(goLiveButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleLivePause);
-	connect(prevButton_, &QToolButton::clicked, this, &OBSReplayPanel::PreviousKeyframe);
-	connect(nextButton_, &QToolButton::clicked, this, &OBSReplayPanel::NextKeyframe);
-
-	/* OBSBasic.ui already declares the strip as hidden; forcing it here as well
-	 * keeps the state independent of how the widget was created, and only Start()
-	 * brings the strip back. */
+	/* OBSBasic.ui declares the strip as hidden; only Start() brings it back. The
+	 * buttons' real height is only known after the first layout pass, so re-align
+	 * the picker once the event loop has assigned the row its sizes. */
 	UpdateCollapsedState();
+	QTimer::singleShot(0, this, [this]() { UpdateCompactness(); });
 	hide();
 }
 
@@ -2332,8 +2300,9 @@ void OBSReplayPanel::PlaybackTick()
 
 void OBSReplayPanel::PlaybackSpeedChanged(int index)
 {
-	static const double rates[] = {0.5, 1.0, 2.0};
-	playbackRate_ = (index >= 0 && index < 3) ? rates[index] : 1.0;
+	static const double rates[] = {0.5, 1.0, 2.0, 4.0, 8.0, 16.0};
+	const int count = (int)(sizeof(rates) / sizeof(rates[0]));
+	playbackRate_ = (index >= 0 && index < count) ? rates[index] : 1.0;
 
 	if (playbackPlaying_) {
 		/* Re-anchor the wall clock so the target moment does not jump. */

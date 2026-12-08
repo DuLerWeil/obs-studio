@@ -12,7 +12,12 @@
 #include <QWidget>
 
 #include <cstdint>
+#include <memory>
 #include <mutex>
+
+namespace Ui {
+class OBSReplayPanel;
+}
 
 class OBSBasic;
 class QAction;
@@ -218,6 +223,10 @@ private:
 
 	/* Set by SetContext(); null until the panel is wired to the window. */
 	OBSBasic *main_ = nullptr;
+
+	/* The control row is declared in OBSReplayPanel.ui; this owns the generated
+	 * form and the members below alias the widgets it creates. */
+	std::unique_ptr<Ui::OBSReplayPanel> ui;
 
 	QLabel *cacheLabel_;
 	QToolButton *prevButton_;

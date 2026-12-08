@@ -145,7 +145,8 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	 * preview's control row so the two keep the same width and the strip hangs
 	 * directly under it, and the button ends that control row next to the
 	 * horizontal scroll bar. Nothing is inserted into the preview layout from
-	 * here; the panel is only told what it works with. */
+	 * here; the panel is only told what it works with. Its own control row is
+	 * declared in OBSReplayPanel.ui, which the panel sets up itself. */
 	ui->replayPanel->SetContext(this, ui->preview);
 	replayPanel = ui->replayPanel;
 	ui->replayPanel->SetCollapseButton(ui->replayCollapseButton, ui->previewScalingMode);
