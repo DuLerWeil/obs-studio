@@ -35,6 +35,7 @@ struct replay_buffer_decoder {
 	/* Device kept for the whole playback session; NULL while decoding on the
 	 * CPU. hw_format is the pixel format the decoder produces on it. */
 	AVBufferRef *hw_device;
+	enum AVHWDeviceType hw_type;
 	enum AVPixelFormat hw_format;
 	bool hw_disabled;
 	/* Colour description currently applied to scaler; -1 means the context was
@@ -266,6 +267,7 @@ static bool decoder_init_hw(struct replay_buffer_decoder *decoder, const AVCodec
 			continue;
 		}
 
+		decoder->hw_type = hw_device_priority[i];
 		decoder->hw_format = format;
 		return true;
 	}
@@ -386,7 +388,7 @@ static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, s
 	blog(LOG_INFO, "[replay] decoder opened: codec '%s', extradata %d bytes, %dx%d, %d threads, %s",
 	     codec_name ? codec_name : "(null)", context->extradata_size, context->width, context->height,
 	     context->thread_count,
-	     context->hw_device_ctx ? av_hwdevice_get_type_name(decoder->hw_device->type) : "software");
+	     context->hw_device_ctx ? av_hwdevice_get_type_name(decoder->hw_type) : "software");
 	return true;
 }
 
