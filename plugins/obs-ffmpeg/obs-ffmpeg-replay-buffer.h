@@ -27,9 +27,10 @@
  *     degrades to roughly one GOP of history instead of an empty window;
  *   - max_size_bytes counts packet payload only, not the per-slot and per-block
  *     bookkeeping. A tight size limit wins over the time coverage;
- *   - a running selection export pins the GOPs it has not written yet, so the
- *     limits are only exceeded by that backlog; already written history is
- *     retired normally.
+ *   - a running selection export pins the GOPs it has not written yet, and
+ *     active playback independently pins the GOPs it has not decoded yet.
+ *     Either backlog can exceed the limits temporarily; clearing or advancing
+ *     one pin never changes the protection held by the other.
  */
 
 struct replay_buffer_keyframe_info {
