@@ -463,24 +463,17 @@ IdianPlayground QVBoxLayout {
     margin-bottom: 6px;
 }
 
-/* Replay panel: the icon strip and the rate picker share one content height so
- * the flat buttons stay square and line up with the picker. This theme has no
- * base variables, so fixed values are used. */
+/* Replay panel: the icon strip keeps one content height so the flat buttons stay
+ * square. The rate picker, go-live and export buttons live in the preview's
+ * control row and inherit its native height. This theme has no base variables,
+ * so fixed values are used. */
 
-OBSReplayPanel QComboBox,
-OBSReplayPanel QToolButton {
+OBSReplayPanel QToolButton,
+#replayGoLiveButton,
+#replayExportButton {
     min-height: 16px;
     max-height: 16px;
-}
-
-OBSReplayPanel QToolButton {
     padding: 2px;
-}
-
-OBSReplayPanel QComboBox {
-    height: 16px;
-    padding-top: 2px;
-    padding-bottom: 2px;
 }
 
 /* Primary Control Button Checked Coloring */

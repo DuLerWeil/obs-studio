@@ -151,10 +151,13 @@ public:
 	 * program output widget whose OBS display shows the reviewed frame. Called
 	 * once, right after setupUi(). */
 	void SetContext(OBSBasic *main, OBSQTDisplay *preview);
-	/* Hands over the fold button declared next to the preview's control row, so
-	 * it sits by the horizontal scroll bar. When a reference widget is given, the
-	 * button takes the size of its drop-down arrow. */
-	void SetCollapseButton(QToolButton *button, QWidget *reference = nullptr);
+	/* Hands over the widgets that live in the preview's control row: the fold
+	 * button, its size reference, the rate picker, and the export-all, go-live and
+	 * export-selection buttons placed beside it. They belong to OBSBasic.ui and are
+	 * only driven from here. */
+	void SetPreviewRowControls(QToolButton *collapseButton, QWidget *reference, QComboBox *speedCombo,
+				   QToolButton *saveAllButton, QToolButton *goLiveButton,
+				   QToolButton *exportButton);
 
 public slots:
 	void Start();
@@ -232,14 +235,15 @@ private:
 	QToolButton *prevButton_;
 	QToolButton *nextButton_;
 	QToolButton *playButton_;
-	QComboBox *speedCombo_;
-	QToolButton *saveButton_;
-	QToolButton *exportButton_;
-	QToolButton *goLiveButton_;
-	/* Owned by the ui, not by the panel: it lives in the preview's control row, so
-	 * it is tracked weakly and simply disappears with the window. */
+	/* Owned by OBSBasic.ui, not by the panel: the rate picker and the export/go-live
+	 * controls live in the preview's control row, so they are tracked weakly and
+	 * simply disappear with the window. */
+	QPointer<QComboBox> speedCombo_;
+	QPointer<QToolButton> saveAllButton_;
+	QPointer<QToolButton> exportButton_;
+	QPointer<QToolButton> goLiveButton_;
 	QPointer<QToolButton> collapseButton_;
-	QAction *exportAction_;
+	QAction *exportAction_ = nullptr;
 	/* Glyph size picked for the fold button when it joins the preview row. */
 	int collapseIconSide_ = 12;
 	QPointer<QWidget> foldReference_;

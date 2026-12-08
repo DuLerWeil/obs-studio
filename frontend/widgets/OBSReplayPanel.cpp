@@ -1011,16 +1011,14 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	setAutoFillBackground(false);
 	setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
-	/* Alias the widgets the form just created; they stay owned by the panel. */
+	/* Alias the widgets the form just created; they stay owned by the panel. The
+	 * rate picker, export-all, go-live and export-selection buttons sit in the
+	 * preview's control row and arrive with SetPreviewRowControls() instead. */
 	cacheLabel_ = ui->replayCacheLabel;
 	timeline_ = ui->replayTimeline;
 	prevButton_ = ui->replayPrevButton;
 	nextButton_ = ui->replayNextButton;
 	playButton_ = ui->replayPlayButton;
-	speedCombo_ = ui->replaySpeedCombo;
-	goLiveButton_ = ui->replayGoLiveButton;
-	exportButton_ = ui->replayExportButton;
-	saveButton_ = ui->replaySaveButton;
 
 	const int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
 	/* The row sits under the preview, so its icons stay one step smaller than the
@@ -1037,29 +1035,6 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	nextButton_->setIcon(ThemeIcon("media/media_next.svg"));
 	playButton_->setIconSize(navIcon);
 	playButton_->setIcon(ThemeIcon("media/media_play.svg"));
-	goLiveButton_->setIconSize(navIcon);
-	goLiveButton_->setIcon(ThemeIcon("media/media_pause.svg"));
-	saveButton_->setIconSize(navIcon);
-	saveButton_->setIcon(ThemeIcon("replay-save-all.svg"));
-
-	exportAction_ = new QAction(QTStr("Basic.Main.Preview.Replay.ExportSelection"), this);
-	exportAction_->setEnabled(false);
-	exportAction_->setIcon(ThemeIcon("replay-save-selection.svg"));
-	connect(exportAction_, &QAction::triggered, this, &OBSReplayPanel::ExportSelection);
-	exportButton_->setIconSize(navIcon);
-	exportButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
-	exportButton_->setDefaultAction(exportAction_);
-
-	/* Playback speed; the player is muted, so this only scales the wall clock the
-	 * frames are paced against. The items are declared in the ui. The shared row
-	 * height and the compact padding come from the theme, which keeps the picker
-	 * level with the flat icon buttons beside it. */
-	speedCombo_->setCurrentIndex(1);
-	speedCombo_->setFocusPolicy(Qt::NoFocus);
-	speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-	speedCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-	connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-		&OBSReplayPanel::PlaybackSpeedChanged);
 
 	cacheLabel_->hide();
 	UpdateSecondaryTextColors();
@@ -1071,11 +1046,9 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	connect(timeline_, &OBSReplayTimeline::SelectionChanged, this, &OBSReplayPanel::SelectionChanged);
 	connect(timeline_, &OBSReplayTimeline::GoLiveRequested, this, &OBSReplayPanel::GoLive);
 	connect(timeline_, &OBSReplayTimeline::MarkerDoubleClicked, this, &OBSReplayPanel::MarkerDoubleClicked);
-	connect(goLiveButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleLivePause);
 	connect(prevButton_, &QToolButton::clicked, this, &OBSReplayPanel::PreviousKeyframe);
 	connect(nextButton_, &QToolButton::clicked, this, &OBSReplayPanel::NextKeyframe);
 	connect(playButton_, &QToolButton::clicked, this, &OBSReplayPanel::TogglePlayback);
-	connect(saveButton_, &QToolButton::clicked, this, &OBSReplayPanel::SaveReplay);
 
 	infoTimer_.setInterval(1000);
 	connect(&infoTimer_, &QTimer::timeout, this, &OBSReplayPanel::RefreshInfo);
@@ -1092,8 +1065,8 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
 
 	/* OBSBasic.ui declares the strip as hidden; only Start() brings it back. The
-	 * buttons' real height is only known after the first layout pass, so re-align
-	 * the picker once the event loop has assigned the row its sizes. */
+	 * compactness rules need the final width, which the first layout pass
+	 * provides, so re-run them once the event loop has sized the panel. */
 	UpdateCollapsedState();
 	QTimer::singleShot(0, this, [this]() { UpdateCompactness(); });
 	hide();
@@ -1118,10 +1091,60 @@ void OBSReplayPanel::SetContext(OBSBasic *main, OBSQTDisplay *preview)
 	});
 }
 
-void OBSReplayPanel::SetCollapseButton(QToolButton *button, QWidget *reference)
+void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget *reference,
+					   QComboBox *speedCombo, QToolButton *saveAllButton,
+					   QToolButton *goLiveButton, QToolButton *exportButton)
 {
-	collapseButton_ = button;
+	collapseButton_ = collapseButton;
 	foldReference_ = reference;
+	speedCombo_ = speedCombo;
+	saveAllButton_ = saveAllButton;
+	goLiveButton_ = goLiveButton;
+	exportButton_ = exportButton;
+
+	const int iconSize = style()->pixelMetric(QStyle::PM_SmallIconSize);
+	/* The row sits under the preview, so its icons stay one step smaller than the
+	 * preview's own controls. */
+	const int navIconSize = qMax(10, iconSize - 4);
+	const QSize navIcon(navIconSize, navIconSize);
+
+	if (saveAllButton_) {
+		/* Saves the whole cached replay; the button lives in the preview's control
+		 * row now, next to the selection export. */
+		saveAllButton_->setIconSize(navIcon);
+		saveAllButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+		saveAllButton_->setIcon(ThemeIcon("replay-save-all.svg"));
+		connect(saveAllButton_, &QToolButton::clicked, this, &OBSReplayPanel::SaveReplay);
+	}
+
+	if (goLiveButton_) {
+		goLiveButton_->setIconSize(navIcon);
+		goLiveButton_->setIcon(ThemeIcon("media/media_pause.svg"));
+		connect(goLiveButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleLivePause);
+	}
+
+	if (exportButton_) {
+		/* The button is driven by an action so UpdateControls() can enable it from
+		 * the timeline selection. */
+		exportAction_ = new QAction(QTStr("Basic.Main.Preview.Replay.ExportSelection"), this);
+		exportAction_->setEnabled(false);
+		exportAction_->setIcon(ThemeIcon("replay-save-selection.svg"));
+		connect(exportAction_, &QAction::triggered, this, &OBSReplayPanel::ExportSelection);
+		exportButton_->setIconSize(navIcon);
+		exportButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+		exportButton_->setDefaultAction(exportAction_);
+	}
+
+	if (speedCombo_) {
+		/* Playback speed; the player is muted, so this only scales the wall clock
+		 * the frames are paced against. The items are declared in OBSBasic.ui. */
+		speedCombo_->setCurrentIndex(1);
+		speedCombo_->setFocusPolicy(Qt::NoFocus);
+		speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+		speedCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+		connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
+			&OBSReplayPanel::PlaybackSpeedChanged);
+	}
 
 	if (!collapseButton_) {
 		return;
@@ -1295,6 +1318,10 @@ void OBSReplayPanel::UpdateReviewState()
 	/* Parked on a historical moment the axis is pinned, so the ruler slides and
 	 * the playhead keeps its screen position; going live releases it again. */
 	timeline_->SetFrozen(reviewing);
+
+	/* The rate picker is only shown while reviewing, so entering or leaving that
+	 * state has to re-run the compactness rules. */
+	UpdateCompactness();
 }
 
 void OBSReplayPanel::AttachReviewDisplay(OBSQTDisplay *display)
@@ -1476,10 +1503,21 @@ void OBSReplayPanel::ShowPanel(bool show)
 		UpdatePanelHeight();
 		UpdateCollapseButtonSize();
 	}
-	/* The fold button lives in the preview's own control row, so it has to follow
-	 * the panel explicitly instead of being hidden along with it. */
+	/* The fold button and the rate/go-live/export group live in the preview's own
+	 * control row, so they have to follow the panel explicitly instead of being
+	 * hidden along with it. */
 	if (collapseButton_) {
 		collapseButton_->setVisible(show);
+	}
+	if (!show) {
+		if (speedCombo_)
+			speedCombo_->setVisible(false);
+		if (saveAllButton_)
+			saveAllButton_->setVisible(false);
+		if (goLiveButton_)
+			goLiveButton_->setVisible(false);
+		if (exportButton_)
+			exportButton_->setVisible(false);
 	}
 }
 
@@ -1499,7 +1537,8 @@ void OBSReplayPanel::HidePanel()
 	selectionAnchorUsec_ = -1;
 	selectionAnchorPending_ = false;
 	timeline_->SetMaxDuration(0);
-	exportAction_->setEnabled(false);
+	if (exportAction_)
+		exportAction_->setEnabled(false);
 
 	/* Stop() must leave the canvas showing the live program again even when
 	 * the panel itself is hidden right after this. */
@@ -1536,9 +1575,13 @@ void OBSReplayPanel::UpdateCompactness()
 	const bool wideEnough = this->width() >= 520;
 	prevButton_->setVisible(expanded && wideEnough);
 	nextButton_->setVisible(expanded && wideEnough);
-	/* The rate picker is the first thing to go when the row gets tight; the play
-	 * button stays, because it is the primary control. */
-	speedCombo_->setVisible(expanded && this->width() >= 440);
+	/* The rate picker only matters while a past moment is being reviewed; at the
+	 * live edge there is nothing to play at a different speed. It is the first
+	 * thing to go when the row gets tight, while the play button stays, because it
+	 * is the primary control. It sits in the preview's control row, so it also
+	 * waits for a running session. */
+	if (speedCombo_)
+		speedCombo_->setVisible(Reviewing() && expanded && this->width() >= 440);
 }
 
 void OBSReplayPanel::UpdateCollapsedState()
@@ -1549,10 +1592,14 @@ void OBSReplayPanel::UpdateCollapsedState()
 	prevButton_->setVisible(!collapsed_);
 	nextButton_->setVisible(!collapsed_);
 	playButton_->setVisible(!collapsed_);
-	speedCombo_->setVisible(!collapsed_);
-	saveButton_->setVisible(!collapsed_);
-	exportButton_->setVisible(!collapsed_);
-	goLiveButton_->setVisible(!collapsed_);
+	/* These live in the preview's control row and start hidden, so they also wait
+	 * for a running session. The rate picker follows UpdateCompactness() below. */
+	if (saveAllButton_)
+		saveAllButton_->setVisible(visible_ && !collapsed_);
+	if (exportButton_)
+		exportButton_->setVisible(visible_ && !collapsed_);
+	if (goLiveButton_)
+		goLiveButton_->setVisible(visible_ && !collapsed_);
 
 	/* The transient export status lives in the timeline row, so it folds with it. */
 	cacheLabel_->setVisible(!collapsed_ && exportRunning_);
@@ -1772,13 +1819,16 @@ void OBSReplayPanel::UpdateControls()
 	timeline_->setEnabled(usable);
 	prevButton_->setEnabled(usable);
 	nextButton_->setEnabled(usable);
-	saveButton_->setEnabled(usable);
+	if (saveAllButton_)
+		saveAllButton_->setEnabled(usable);
 	const bool playable = usable && rangeEndUsec_ > rangeStartUsec_;
 	playButton_->setEnabled(playable);
-	speedCombo_->setEnabled(playable);
+	if (speedCombo_)
+		speedCombo_->setEnabled(playable);
 	UpdatePlayButton();
 	UpdateGoLiveState();
-	exportAction_->setEnabled(usable && timeline_->HasSelection());
+	if (exportAction_)
+		exportAction_->setEnabled(usable && timeline_->HasSelection());
 }
 
 void OBSReplayPanel::UpdateGoLiveState()
@@ -1786,8 +1836,14 @@ void OBSReplayPanel::UpdateGoLiveState()
 	const bool usable = Active() && !exportRunning_;
 	const bool parked = Reviewing();
 
+	if (!goLiveButton_)
+		return;
 	goLiveButton_->setEnabled(usable);
-	goLiveButton_->setIcon(ThemeIcon(parked ? "media/media_play.svg" : "media/media_pause.svg"));
+	/* Parked in the past the button means "jump back to live", a skip to the end of
+	 * the buffer; at the live edge it parks the view instead. The skip glyph is
+	 * deliberately not the playback one, so the two actions never show the same
+	 * triangle. */
+	goLiveButton_->setIcon(ThemeIcon(parked ? "replay-go-live.svg" : "media/media_pause.svg"));
 }
 
 void OBSReplayPanel::ToggleLivePause()

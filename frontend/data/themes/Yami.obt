@@ -1278,33 +1278,14 @@ QDateTimeEdit::down-arrow {
     width: 100%;
 }
 
-/* Replay panel: the playback speed picker follows the preview scaling picker,
- * and the flat icon buttons follow the source list expand/collapse toggle, so
- * the strip reads as preview chrome rather than as a toolbar. */
+/* Replay panel: the flat icon buttons follow the source list expand/collapse
+ * toggle, so the strip reads as preview chrome rather than as a toolbar. The
+ * rate picker, go-live and export buttons share the preview's control row and
+ * are styled with it: the picker below with the scaling picker, the two buttons
+ * through their "replay-icon" class. */
 
-OBSReplayPanel QComboBox {
-    background: transparent;
-    color: var(--text_muted);
-    font-size: var(--font_xsmall);
-    height: 14px;
-    max-height: 14px;
-    padding: 0px var(--input_text_padding);
-    margin: 0;
-    border: 1px solid var(--grey6);
-    border-radius: 0;
-}
-
-OBSReplayPanel QComboBox:hover,
-OBSReplayPanel QComboBox:focus {
-    border-color: var(--input_border_hover);
-}
-
-OBSReplayPanel QComboBox:on {
-    background-color: var(--input_bg_focus);
-    border-color: var(--input_border_focus);
-}
-
-OBSReplayPanel QToolButton {
+OBSReplayPanel QToolButton,
+.replay-icon {
     min-height: var(--icon_base);
     max-height: var(--icon_base);
     background: transparent;
@@ -1315,12 +1296,17 @@ OBSReplayPanel QToolButton {
 OBSReplayPanel QToolButton:hover,
 OBSReplayPanel QToolButton:focus,
 OBSReplayPanel QToolButton:pressed,
-OBSReplayPanel QToolButton:pressed:hover {
+OBSReplayPanel QToolButton:pressed:hover,
+.replay-icon:hover,
+.replay-icon:focus,
+.replay-icon:pressed,
+.replay-icon:pressed:hover {
     background: transparent;
     border-color: var(--primary_lighter);
 }
 
-OBSReplayPanel QToolButton:disabled {
+OBSReplayPanel QToolButton:disabled,
+.replay-icon:disabled {
     background: transparent;
     border-color: transparent;
 }
@@ -2469,7 +2455,8 @@ OBSBasicAdvAudio #scrollAreaWidgetContents {
 }
 
 #previewScalePercent,
-#previewScalingMode {
+#previewScalingMode,
+#replaySpeedCombo {
     background: transparent;
     color: var(--text_muted);
     font-size: var(--font_xsmall);
@@ -2490,17 +2477,21 @@ OBSBasicAdvAudio #scrollAreaWidgetContents {
     min-width: var(--preview_scale_width);
 }
 
-#previewScalingMode {
+#previewScalingMode,
+#replaySpeedCombo {
     padding: 0px var(--input_text_padding);
     border: 1px solid var(--grey6);
 }
 
 #previewScalingMode:hover,
-#previewScalingMode:focus {
+#previewScalingMode:focus,
+#replaySpeedCombo:hover,
+#replaySpeedCombo:focus {
     border-color: var(--input_border_hover);
 }
 
-#previewScalingMode:on {
+#previewScalingMode:on,
+#replaySpeedCombo:on {
     background-color: var(--input_bg_focus);
     border-color: var(--input_border_focus);
 }
@@ -2514,7 +2505,7 @@ OBSBasicAdvAudio #scrollAreaWidgetContents {
 
 #previewXScrollBar {
     border-left: none;
-    height: 16px;
+    min-height: 16px;
 }
 
 #previewXScrollBar::handle,
