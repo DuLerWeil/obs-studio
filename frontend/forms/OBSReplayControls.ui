@@ -89,22 +89,6 @@
     </widget>
    </item>
    <item>
-    <widget class="QToolButton" name="replaySaveAllButton">
-     <property name="visible">
-      <bool>false</bool>
-     </property>
-     <property name="focusPolicy">
-      <enum>Qt::FocusPolicy::NoFocus</enum>
-     </property>
-     <property name="autoRaise">
-      <bool>true</bool>
-     </property>
-     <property name="class" stdset="0">
-      <string>replay-icon</string>
-     </property>
-    </widget>
-   </item>
-   <item>
     <widget class="QToolButton" name="replayExportButton">
      <property name="visible">
       <bool>false</bool>
@@ -121,7 +105,26 @@
     </widget>
    </item>
    <item>
+    <widget class="QToolButton" name="replaySaveAllButton">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
+     <property name="focusPolicy">
+      <enum>Qt::FocusPolicy::NoFocus</enum>
+     </property>
+     <property name="autoRaise">
+      <bool>true</bool>
+     </property>
+     <property name="class" stdset="0">
+      <string>replay-icon</string>
+     </property>
+    </widget>
+   </item>
+   <item>
     <widget class="QToolButton" name="replayCollapseButton">
+     <property name="visible">
+      <bool>false</bool>
+     </property>
      <property name="focusPolicy">
       <enum>Qt::FocusPolicy::NoFocus</enum>
      </property>

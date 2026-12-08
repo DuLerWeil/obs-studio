@@ -3,6 +3,7 @@
 #include "ui_OBSReplayControls.h"
 
 #include <QComboBox>
+#include <QLayout>
 #include <QToolButton>
 
 #include "moc_OBSReplayControls.cpp"
@@ -51,4 +52,13 @@ void OBSReplayControls::SetRowHeight(int height)
 	/* The icon buttons and the rate picker are capped by the style sheet, so
 	 * pinning the strip is enough to keep the row at the bar's height. */
 	setFixedHeight(height);
+
+	/* The controls are shorter than the row, so centre them: a widget left at the
+	 * top of the row has the lower part of its hover frame cut off. */
+	if (QLayout *rowLayout = layout()) {
+		for (int i = 0; i < rowLayout->count(); ++i) {
+			if (QWidget *widget = rowLayout->itemAt(i)->widget())
+				rowLayout->setAlignment(widget, Qt::AlignVCenter);
+		}
+	}
 }

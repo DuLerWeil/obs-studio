@@ -152,15 +152,16 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	 * works with. */
 	ui->replayPanel->SetContext(this, ui->preview);
 	replayPanel = ui->replayPanel;
-	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(), ui->previewScalingMode,
+	/* The replay strip sits beside the horizontal scroll bar, so it must never
+	 * make the control row taller than the bar. Only the strip is pinned; the
+	 * zoom controls and the bar keep their own height. The height is set first so
+	 * the fold button in the same row can size itself against it. */
+	ui->replayControls->SetRowHeight(PreviewControlsHeight());
+	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(), ui->replayControls,
 					       ui->replayControls->SpeedCombo(),
 					       ui->replayControls->SaveAllButton(),
 					       ui->replayControls->GoLiveButton(),
 					       ui->replayControls->ExportButton());
-	/* The replay strip sits beside the horizontal scroll bar, so it must never
-	 * make the control row taller than the bar. Only the strip is pinned; the
-	 * zoom controls and the bar keep their own height. */
-	ui->replayControls->SetRowHeight(PreviewControlsHeight());
 	connect(this, &OBSBasic::ReplayBufStarted, ui->replayPanel, &OBSReplayPanel::Start);
 	connect(this, &OBSBasic::ReplayBufStopping, ui->replayPanel, &OBSReplayPanel::Stop);
 	connect(this, &OBSBasic::ReplayBufStopped, ui->replayPanel, &OBSReplayPanel::Stop);
@@ -1678,6 +1679,7 @@ void OBSBasic::changeEvent(QEvent *event)
 		QTimer::singleShot(0, this, [this]() {
 			if (ui->replayControls)
 				ui->replayControls->SetRowHeight(PreviewControlsHeight());
+			ui->replayPanel->UpdateCollapseButtonSize();
 		});
 	}
 

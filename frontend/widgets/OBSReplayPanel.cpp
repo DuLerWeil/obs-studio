@@ -1153,9 +1153,10 @@ void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget 
 	}
 
 	connect(collapseButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleCollapsed);
-	/* The fold button is the one control that is always on screen, so it can
-	 * stay visible while the strip and the rest of the group are folded away. */
-	collapseButton_->setVisible(true);
+	/* The fold button follows the session like the rest of the row: it only shows
+	 * while the replay buffer runs, and then stays visible even when the timeline
+	 * row it folds is collapsed. */
+	collapseButton_->setVisible(visible_);
 	UpdateCollapseButtonSize();
 }
 
@@ -1165,25 +1166,32 @@ void OBSReplayPanel::UpdateCollapseButtonSize()
 		return;
 	}
 
-	/* Match the combo's drop-down button: a square of the control height minus
-	 * its padding, with a pre-scaled glyph so the style sheet's icon-size cannot
-	 * blow it up again.
+	/* Match the row the button sits in: a square of the row height minus the
+	 * highlight frame, with a pre-scaled glyph so the style sheet's icon-size
+	 * cannot blow it up again.
 	 *
-	 * A fresh widget reports Qt's default 640x480 box until the preview column is
-	 * laid out, so an unshown reference is measured through its size hint and the
-	 * result is clamped: a bogus height would hand the button a huge fixed size,
-	 * which squeezed the whole panel out of the column. */
-	int height = foldReference_ ? foldReference_->sizeHint().height() : 0;
-	if (foldReference_ && foldReference_->isVisible()) {
-		height = foldReference_->height();
+	 * The reference is the control strip, whose height is pinned to the row. Its
+	 * fixed height is read directly because a widget that is not on screen yet
+	 * still reports Qt's default 640x480 box, and a bogus height would hand the
+	 * button a huge fixed size that squeezed the whole panel out of the column. */
+	int height = 0;
+	if (foldReference_) {
+		const int fixedHeight = foldReference_->maximumHeight();
+		if (fixedHeight > 0 && fixedHeight < QWIDGETSIZE_MAX)
+			height = fixedHeight;
+		else if (foldReference_->isVisible())
+			height = foldReference_->height();
+		else
+			height = foldReference_->sizeHint().height();
 	}
 
-	const int side = qBound(14, height - 8, 34);
+	/* Leave a pixel above and below so the hover frame is never clipped. */
+	const int side = qBound(12, height - 4, 24);
 	if (collapseButton_->width() == side && collapseButton_->height() == side) {
 		return;
 	}
 
-	collapseIconSide_ = qMax(8, side - 4);
+	collapseIconSide_ = qMax(8, side - 2);
 	collapseButton_->setFixedSize(side, side);
 	ApplyCollapseIcon();
 }
@@ -1274,8 +1282,8 @@ void OBSReplayPanel::Start()
 	timeline_->ResetZoom();
 
 	/* Starting the replay buffer unfolds the timeline row and puts the control
-	 * strip on screen; stopping it folds the timeline and hides the strip
-	 * again, while the fold button stays visible either way. */
+	 * strip on screen; stopping it folds the timeline and hides the strip,
+	 * including the fold button. */
 	collapsed_ = false;
 	UpdateCollapsedState();
 	infoTimer_.start();
@@ -1286,8 +1294,8 @@ void OBSReplayPanel::Stop()
 {
 	visible_ = false;
 	PausePlayback();
-	/* Stopping the buffer folds the timeline row and hides the control strip;
-	 * only the fold button stays on screen. */
+	/* Stopping the buffer folds the timeline row and hides the whole control
+	 * strip, fold button included. */
 	collapsed_ = true;
 	HidePanel();
 }
@@ -1568,12 +1576,15 @@ void OBSReplayPanel::UpdateCollapsedState()
 {
 	ApplyCollapseIcon();
 
-	/* Only the timeline row folds. The buttons in the preview's control row stay
-	 * on screen for the whole session, no matter how the timeline is folded. */
+	/* Only the timeline row folds. The buttons in the preview's control row follow
+	 * the session instead: they all appear when the buffer starts and disappear
+	 * when it stops, so folding the timeline leaves them on screen. */
 	timeline_->setVisible(!collapsed_);
 	prevButton_->setVisible(!collapsed_);
 	nextButton_->setVisible(!collapsed_);
 	playButton_->setVisible(!collapsed_);
+	if (collapseButton_)
+		collapseButton_->setVisible(visible_);
 	if (saveAllButton_)
 		saveAllButton_->setVisible(visible_);
 	if (exportButton_)

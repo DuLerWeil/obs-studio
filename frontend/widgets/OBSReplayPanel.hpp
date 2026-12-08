@@ -153,12 +153,15 @@ public:
 	 * once, right after setupUi(). */
 	void SetContext(OBSBasic *main, OBSQTDisplay *preview);
 	/* Hands over the widgets that live in the preview's control row: the fold
-	 * button, its size reference, the rate picker, and the export-all, go-live and
-	 * export-selection buttons placed beside it. They belong to OBSReplayControls.ui
-	 * and are only driven from here. */
+	 * button, the control strip it is part of (its row height), the rate picker,
+	 * and the export-selection, export-all and go-live buttons placed beside it.
+	 * They belong to OBSReplayControls.ui and are only driven from here. */
 	void SetPreviewRowControls(QToolButton *collapseButton, QWidget *reference, QComboBox *speedCombo,
 				   QToolButton *saveAllButton, QToolButton *goLiveButton,
 				   QToolButton *exportButton);
+
+	/* Rebuild the fold chevron at the size the control row can hold. */
+	void UpdateCollapseButtonSize();
 
 public slots:
 	void Start();
@@ -191,7 +194,6 @@ private:
 	bool Reviewing() const;
 	/* Rebuild the fold chevron at the size the control row can hold. */
 	void ApplyCollapseIcon();
-	void UpdateCollapseButtonSize();
 	void HidePanel();
 	void UpdatePanelHeight();
 	void UpdateCompactness();
