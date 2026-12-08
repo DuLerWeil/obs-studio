@@ -10,6 +10,7 @@
 
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
+#include <libavutil/hwcontext.h>
 #include <libavutil/mem.h>
 #include <libswscale/swscale.h>
 
@@ -31,6 +32,11 @@
 struct replay_buffer_decoder {
 	AVCodecContext *decoder;
 	SwsContext *scaler;
+	/* Device kept for the whole playback session; NULL while decoding on the
+	 * CPU. hw_format is the pixel format the decoder produces on it. */
+	AVBufferRef *hw_device;
+	enum AVPixelFormat hw_format;
+	bool hw_disabled;
 	/* Colour description currently applied to scaler; -1 means the context was
 	 * just rebuilt and still carries libswscale's own defaults. */
 	int scaler_colorspace;
@@ -152,6 +158,15 @@ static void decoder_report_failure(struct replay_buffer_decoder *decoder, int co
 	}
 
 	decoder->failures++;
+
+	/* A device that keeps rejecting pictures would leave playback stuck on a
+	 * blank frame; drop it so the next decode reopens the stream in software. */
+	if (decoder->hw_device && decoder->failures >= 10) {
+		blog(LOG_INFO, "[replay] hardware decoding stopped working, falling back to software");
+		av_buffer_unref(&decoder->hw_device);
+		decoder->hw_disabled = true;
+		avcodec_free_context(&decoder->decoder);
+	}
 }
 
 /* Appends every parameter set NAL it finds in an Annex B packet, start code
@@ -206,28 +221,67 @@ static bool append_parameter_sets(enum AVCodecID codec_id, const uint8_t *data, 
 	return found;
 }
 
-static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, struct replay_buffer_decoder *decoder,
-			 int thread_count)
+/* Device types worth trying, best first. A codec may not be decodable on every
+ * one of them, in which case the next entry is tried. */
+static const enum AVHWDeviceType hw_device_priority[] = {
+#ifdef _WIN32
+	AV_HWDEVICE_TYPE_D3D11VA,
+	AV_HWDEVICE_TYPE_DXVA2,
+#elif defined(__APPLE__)
+	AV_HWDEVICE_TYPE_VIDEOTOOLBOX,
+#else
+	AV_HWDEVICE_TYPE_VAAPI,
+	AV_HWDEVICE_TYPE_VDPAU,
+#endif
+};
+
+/* Whether this decoder can take a device of the given type, and which pixel
+ * format it produces on it. */
+static bool decoder_hw_config(const AVCodec *codec, enum AVHWDeviceType type, enum AVPixelFormat *format)
 {
-	if (decoder->decoder) {
+	for (int i = 0;; i++) {
+		const AVCodecHWConfig *config = avcodec_get_hw_config(codec, i);
+		if (!config) {
+			return false;
+		}
+
+		if ((config->methods & AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX) && config->device_type == type) {
+			*format = config->pix_fmt;
+			return true;
+		}
+	}
+}
+
+/* Creates the first usable device. It is kept for the whole playback session:
+ * creating one is expensive and the bitstream never changes codec while the
+ * buffer is running. */
+static bool decoder_init_hw(struct replay_buffer_decoder *decoder, const AVCodec *codec)
+{
+	for (size_t i = 0; i < sizeof(hw_device_priority) / sizeof(hw_device_priority[0]); i++) {
+		enum AVPixelFormat format;
+		if (!decoder_hw_config(codec, hw_device_priority[i], &format)) {
+			continue;
+		}
+		if (av_hwdevice_ctx_create(&decoder->hw_device, hw_device_priority[i], NULL, NULL, 0) < 0) {
+			continue;
+		}
+
+		decoder->hw_format = format;
 		return true;
 	}
-	if (decoder->failed) {
-		return false;
-	}
 
-	const char *codec_name = obs_encoder_get_codec(encoder);
-	const AVCodec *codec = find_decoder_for_codec(codec_name);
-	if (!codec) {
-		blog(LOG_WARNING, "[replay] no keyframe decoder for codec '%s'", codec_name ? codec_name : "(null)");
-		decoder->failed = true;
-		return false;
-	}
+	return false;
+}
 
+/* Builds and opens one decoder context. Returns NULL when the codec or the
+ * requested settings (a hardware device in particular) could not be opened. */
+static AVCodecContext *decoder_create_context(obs_encoder_t *encoder, replay_buffer_cache_t *cache,
+					      struct replay_buffer_decoder *decoder, const AVCodec *codec,
+					      int thread_count, bool hardware)
+{
 	AVCodecContext *context = avcodec_alloc_context3(codec);
 	if (!context) {
-		decoder->failed = true;
-		return false;
+		return NULL;
 	}
 
 	uint8_t *extra_data = NULL;
@@ -239,6 +293,7 @@ static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, s
 		 * oldest keyframe in the buffer: encoders only carry them in the first
 		 * keyframe of a session, which is why decoding a later one on its own
 		 * produced nothing. */
+		const char *codec_name = obs_encoder_get_codec(encoder);
 		const enum AVCodecID codec_id = codec_id_from_name(codec_name);
 		const bool an_annex_b_stream = codec_id == AV_CODEC_ID_H264 || codec_id == AV_CODEC_ID_HEVC;
 		struct encoder_packet first;
@@ -274,18 +329,64 @@ static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, s
 	 * it passes 0 and lets libavcodec pick the thread count. */
 	context->thread_count = thread_count;
 
+	if (hardware) {
+		context->hw_device_ctx = av_buffer_ref(decoder->hw_device);
+	}
+
 	const int ret = avcodec_open2(context, codec, NULL);
 	if (ret < 0) {
-		blog(LOG_WARNING, "[replay] failed to open '%s' decoder (%d)", codec_name, ret);
+		blog(LOG_WARNING, "[replay] failed to open '%s' decoder (%d)",
+		     obs_encoder_get_codec(encoder), ret);
 		avcodec_free_context(&context);
+		return NULL;
+	}
+
+	return context;
+}
+
+static bool decoder_open(obs_encoder_t *encoder, replay_buffer_cache_t *cache, struct replay_buffer_decoder *decoder,
+			 int thread_count, bool hardware)
+{
+	if (decoder->decoder) {
+		return true;
+	}
+	if (decoder->failed) {
+		return false;
+	}
+
+	const char *codec_name = obs_encoder_get_codec(encoder);
+	const AVCodec *codec = find_decoder_for_codec(codec_name);
+	if (!codec) {
+		blog(LOG_WARNING, "[replay] no keyframe decoder for codec '%s'", codec_name ? codec_name : "(null)");
+		decoder->failed = true;
+		return false;
+	}
+
+	if (hardware && !decoder->hw_disabled && !decoder->hw_device && !decoder_init_hw(decoder, codec)) {
+		/* No device this machine can use; the software decoder takes over. */
+		hardware = false;
+	}
+	const bool use_hardware = hardware && decoder->hw_device;
+
+	AVCodecContext *context =
+		decoder_create_context(encoder, cache, decoder, codec, thread_count, use_hardware);
+	if (!context && use_hardware) {
+		/* The device opened but the decoder refused it; disable hardware so this
+		 * retry, and any later reopen, stay in software. */
+		av_buffer_unref(&decoder->hw_device);
+		decoder->hw_disabled = true;
+		context = decoder_create_context(encoder, cache, decoder, codec, thread_count, false);
+	}
+	if (!context) {
 		decoder->failed = true;
 		return false;
 	}
 
 	decoder->decoder = context;
-	blog(LOG_INFO, "[replay] decoder opened: codec '%s', extradata %d bytes, %dx%d, %d threads",
+	blog(LOG_INFO, "[replay] decoder opened: codec '%s', extradata %d bytes, %dx%d, %d threads, %s",
 	     codec_name ? codec_name : "(null)", context->extradata_size, context->width, context->height,
-	     context->thread_count);
+	     context->thread_count,
+	     context->hw_device_ctx ? av_hwdevice_get_type_name(decoder->hw_device->type) : "software");
 	return true;
 }
 
@@ -428,7 +529,7 @@ static bool decoder_decode(replay_buffer_frame_decoder_t *frame_decoder, struct 
 	if (!packets[0].data || !packets[0].size || packets[0].size > (size_t)INT_MAX) {
 		return false;
 	}
-	if (!decoder_open(frame_decoder->encoder, frame_decoder->cache, decoder, 2)) {
+	if (!decoder_open(frame_decoder->encoder, frame_decoder->cache, decoder, 2, false)) {
 		return false;
 	}
 
@@ -720,6 +821,9 @@ static void replay_buffer_frame_decoder_free_decoder(struct replay_buffer_decode
 {
 	if (decoder->decoder) {
 		avcodec_free_context(&decoder->decoder);
+	}
+	if (decoder->hw_device) {
+		av_buffer_unref(&decoder->hw_device);
 	}
 	if (decoder->scaler) {
 		sws_freeContext(decoder->scaler);
@@ -1109,7 +1213,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		return true;
 	}
 
-	if (!decoder_open(player->encoder, player->cache, &player->decoder, 0)) {
+	if (!decoder_open(player->encoder, player->cache, &player->decoder, 0, true)) {
 		obs_encoder_packet_release(&packet);
 		player_mark_at_end(player);
 		return false;
@@ -1187,6 +1291,22 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		if (dts_usec < player->skip_before_usec) {
 			av_frame_unref(frame);
 			continue;
+		}
+
+		if (player->decoder.hw_device && frame->format == player->decoder.hw_format) {
+			/* The scaler works on system memory, so pull the picture off the
+			 * device once; the copy is still far cheaper than decoding the
+			 * whole stream on the CPU. */
+			AVFrame *sw_frame = av_frame_alloc();
+			if (!sw_frame || av_hwframe_transfer_data(sw_frame, frame, 0) < 0) {
+				av_frame_free(&sw_frame);
+				av_frame_unref(frame);
+				continue;
+			}
+			av_frame_copy_props(sw_frame, frame);
+			av_frame_unref(frame);
+			av_frame_move_ref(frame, sw_frame);
+			av_frame_free(&sw_frame);
 		}
 
 		uint8_t *rgba = NULL;
