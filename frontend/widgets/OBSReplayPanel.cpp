@@ -1092,12 +1092,11 @@ void OBSReplayPanel::SetContext(OBSBasic *main, OBSQTDisplay *preview)
 	});
 }
 
-void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget *reference,
-					   QComboBox *speedCombo, QToolButton *saveAllButton,
-					   QToolButton *goLiveButton, QToolButton *exportButton)
+void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QComboBox *speedCombo,
+					   QToolButton *saveAllButton, QToolButton *goLiveButton,
+					   QToolButton *exportButton)
 {
 	collapseButton_ = collapseButton;
-	foldReference_ = reference;
 	speedCombo_ = speedCombo;
 	saveAllButton_ = saveAllButton;
 	goLiveButton_ = goLiveButton;
@@ -1153,46 +1152,16 @@ void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QWidget 
 	}
 
 	connect(collapseButton_, &QToolButton::clicked, this, &OBSReplayPanel::ToggleCollapsed);
+	/* The fold button is a themed tool button of the strip exactly like its
+	 * neighbours, so the sheet owns its box; only the glyph is set here, at the
+	 * same size the other strip icons use. Forcing a fixed size of our own fought
+	 * the sheet's min/max-height and left the button clipped to a sliver. */
+	collapseButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+	collapseIconSide_ = navIconSize;
 	/* The fold button follows the session like the rest of the row: it only shows
 	 * while the replay buffer runs, and then stays visible even when the timeline
 	 * row it folds is collapsed. */
 	collapseButton_->setVisible(visible_);
-	UpdateCollapseButtonSize();
-}
-
-void OBSReplayPanel::UpdateCollapseButtonSize()
-{
-	if (!collapseButton_) {
-		return;
-	}
-
-	/* Match the row the button sits in: a square of the row height minus the
-	 * highlight frame, with a pre-scaled glyph so the style sheet's icon-size
-	 * cannot blow it up again.
-	 *
-	 * The reference is the control strip, whose height is pinned to the row. Its
-	 * fixed height is read directly because a widget that is not on screen yet
-	 * still reports Qt's default 640x480 box, and a bogus height would hand the
-	 * button a huge fixed size that squeezed the whole panel out of the column. */
-	int height = 0;
-	if (foldReference_) {
-		const int fixedHeight = foldReference_->maximumHeight();
-		if (fixedHeight > 0 && fixedHeight < QWIDGETSIZE_MAX)
-			height = fixedHeight;
-		else if (foldReference_->isVisible())
-			height = foldReference_->height();
-		else
-			height = foldReference_->sizeHint().height();
-	}
-
-	/* Leave a pixel above and below so the hover frame is never clipped. */
-	const int side = qBound(12, height - 4, 24);
-	if (collapseButton_->width() == side && collapseButton_->height() == side) {
-		return;
-	}
-
-	collapseIconSide_ = qMax(8, side - 2);
-	collapseButton_->setFixedSize(side, side);
 	ApplyCollapseIcon();
 }
 
@@ -1262,9 +1231,8 @@ void OBSReplayPanel::changeEvent(QEvent *event)
 		 * rebuilt with the new theme's colors instead of keeping the old ones. */
 		ApplyCollapseIcon();
 	} else if (event->type() == QEvent::StyleChange) {
-		/* A new sheet can give the preview row a different height, so refit the
-		 * chevron once the whole tree has been re-polished. */
-		QTimer::singleShot(0, this, [this]() { UpdateCollapseButtonSize(); });
+		/* A new sheet recolours the glyph; the box itself is the sheet's job. */
+		ApplyCollapseIcon();
 	}
 }
 

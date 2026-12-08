@@ -62,6 +62,7 @@
 #include <QActionGroup>
 #include <QThread>
 #include <QTimer>
+#include <QToolButton>
 #include <QWidgetAction>
 
 #include <mutex>
@@ -152,12 +153,13 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	 * works with. */
 	ui->replayPanel->SetContext(this, ui->preview);
 	replayPanel = ui->replayPanel;
-	/* The replay strip sits beside the horizontal scroll bar, so it must never
-	 * make the control row taller than the bar. Only the strip is pinned; the
-	 * zoom controls and the bar keep their own height. The height is set first so
-	 * the fold button in the same row can size itself against it. */
-	ui->replayControls->SetRowHeight(PreviewControlsHeight());
-	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(), ui->replayControls,
+	/* The replay strip shares its row with the horizontal scroll bar, so it is
+	 * pinned to the bar's height instead of pushing the row taller. It never goes
+	 * below the height the theme gives its own buttons though: a shorter box would
+	 * clip the hover frame of every icon in the row. */
+	ui->replayControls->SetRowHeight(qMax(PreviewControlsHeight(),
+					      ui->replayControls->SaveAllButton()->sizeHint().height()));
+	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(),
 					       ui->replayControls->SpeedCombo(),
 					       ui->replayControls->SaveAllButton(),
 					       ui->replayControls->GoLiveButton(),
@@ -1678,8 +1680,9 @@ void OBSBasic::changeEvent(QEvent *event)
 		 * the replay strip once the whole widget tree has been re-polished. */
 		QTimer::singleShot(0, this, [this]() {
 			if (ui->replayControls)
-				ui->replayControls->SetRowHeight(PreviewControlsHeight());
-			ui->replayPanel->UpdateCollapseButtonSize();
+				ui->replayControls->SetRowHeight(
+					qMax(PreviewControlsHeight(),
+					     ui->replayControls->SaveAllButton()->sizeHint().height()));
 		});
 	}
 
