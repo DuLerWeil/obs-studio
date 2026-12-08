@@ -1,5 +1,5 @@
 name: Build Manual
-run-name: Build (${{ inputs.platforms }}) 🧱
+run-name: Build (${{ inputs.platforms || github.ref_name }}) 🧱
 on:
   workflow_dispatch:
     inputs:
@@ -15,6 +15,11 @@ on:
         description: Package and upload artifacts
         type: boolean
         default: true
+  # Pushes to the CI branch (including PRs merged into it on GitHub) run the
+  # same build as a manual dispatch with the default targets.
+  push:
+    branches:
+      - ci-build
 permissions:
   contents: read
 jobs:
@@ -28,5 +33,6 @@ jobs:
       macos: ${{ inputs.platforms == 'all' }}
       ubuntu: ${{ inputs.platforms == 'all' }}
       flatpak: ${{ inputs.platforms == 'all' }}
-      package: ${{ inputs.package && 'true' || 'false' }}
+      # Push runs are not dispatches, so fall back to the manual default (true).
+      package: ${{ (inputs.package || github.event_name == 'push') && 'true' || 'false' }}
     secrets: inherit
