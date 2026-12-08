@@ -673,9 +673,14 @@ static void frame_process(replay_buffer_frame_decoder_t *frame_decoder, int64_t 
 		 * open GOP, so take a few video packets after it and keep the first
 		 * picture that comes out. */
 		const size_t max_packets = sizeof(packets) / sizeof(packets[0]);
-		for (uint64_t i = keyframe_index + 1; count < max_packets; i++) {
+		/* Bound the scan itself, not just the number of video packets collected:
+		 * a long run of interleaved audio packets must not delay a newer scrub
+		 * request on the single preview-decoder thread. */
+		const uint64_t max_scan_packets = 32;
+		for (uint64_t scanned = 0; scanned < max_scan_packets && count < max_packets; scanned++) {
 			struct encoder_packet packet;
-			if (!replay_buffer_cache_ref_packet_at(frame_decoder->cache, i, &packet)) {
+			if (!replay_buffer_cache_ref_packet_at(frame_decoder->cache, keyframe_index + 1 + scanned,
+						       &packet)) {
 				break;
 			}
 			if (packet.type != OBS_ENCODER_VIDEO) {
