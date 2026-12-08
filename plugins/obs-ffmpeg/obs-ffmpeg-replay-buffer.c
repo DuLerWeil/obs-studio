@@ -380,6 +380,9 @@ void replay_buffer_cache_set_limits(replay_buffer_cache_t *cache, int64_t max_si
 	pthread_mutex_lock(&cache->mutex);
 	cache->max_size_bytes = max_size_bytes;
 	cache->max_time_usec = max_time_usec;
+	/* Apply reduced limits immediately; otherwise stale history remains
+	 * resident until another packet arrives. */
+	cache_trim(cache);
 	pthread_mutex_unlock(&cache->mutex);
 }
 

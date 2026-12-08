@@ -951,6 +951,33 @@ static void test_selection_start_follows_surviving_keyframes(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+static void test_reduced_limits_trim_existing_history(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 20000000);
+
+	for (int64_t t = 0; t <= 30000000; t += 100000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, (t % 1000000) == 0, t, 100, false));
+	}
+
+	struct replay_buffer_cache_info before = {0};
+	replay_buffer_cache_get_info(cache, &before);
+	assert_true(before.packet_count > 0);
+
+	/* A settings change must reclaim old packets without waiting for a push. */
+	replay_buffer_cache_set_limits(cache, 0, 5000000);
+
+	struct replay_buffer_cache_info after = {0};
+	replay_buffer_cache_get_info(cache, &after);
+	assert_true(after.packet_count < before.packet_count);
+	assert_int_equal(after.end_usec - after.start_usec, 5000000);
+
+	replay_buffer_cache_destroy(cache);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -966,6 +993,7 @@ int main(void)
 		cmocka_unit_test(test_push_reports_dropped_packets),
 		cmocka_unit_test(test_block_growth_and_eviction),
 		cmocka_unit_test(test_full_window_stays_stable_and_exports_full_length),
+		cmocka_unit_test(test_reduced_limits_trim_existing_history),
 		cmocka_unit_test(test_gop_interval_change_adapts),
 		cmocka_unit_test(test_small_max_time_degrades_to_gop_floor),
 		cmocka_unit_test(test_evicted_anchor_stops_resolving),
