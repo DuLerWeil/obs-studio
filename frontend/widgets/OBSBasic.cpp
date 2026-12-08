@@ -60,6 +60,7 @@
 
 #include <QActionGroup>
 #include <QThread>
+#include <QTimer>
 #include <QWidgetAction>
 
 #include <mutex>
@@ -154,6 +155,11 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	ui->replayPanel->SetPreviewRowControls(ui->replayCollapseButton, ui->previewScalingMode,
 					       ui->replaySpeedCombo, ui->replaySaveAllButton,
 					       ui->replayGoLiveButton, ui->replayExportButton);
+	/* The zoom buttons ask the style for a taller row than the compact bar the
+	 * replay panel uses, so a window with height to spare makes that bar grow
+	 * when no replay buffer is running. Pinning the row to the icon height
+	 * keeps the strip the same in both cases. */
+	ui->previewXContainer->setFixedHeight(PreviewControlsHeight());
 	connect(this, &OBSBasic::ReplayBufStarted, ui->replayPanel, &OBSReplayPanel::Start);
 	connect(this, &OBSBasic::ReplayBufStopping, ui->replayPanel, &OBSReplayPanel::Stop);
 	connect(this, &OBSBasic::ReplayBufStopped, ui->replayPanel, &OBSReplayPanel::Stop);
@@ -1655,8 +1661,28 @@ bool OBSBasic::nativeEvent(const QByteArray &, void *message, qintptr *)
 	return false;
 }
 
+int OBSBasic::PreviewControlsHeight()
+{
+	/* The strip takes its height from the replay icon buttons, not from the
+	 * zoom buttons: the latter's style padding asks for a much taller row,
+	 * which a window with height to spare hands to this bar as soon as no
+	 * replay buffer is running. Matching the icons keeps it the same height
+	 * in both cases. */
+	ui->replayExportButton->ensurePolished();
+	return ui->replayExportButton->sizeHint().height();
+}
+
 void OBSBasic::changeEvent(QEvent *event)
 {
+	if (event->type() == QEvent::StyleChange) {
+		/* A new sheet can give the controls a different height, so remeasure
+		 * the row once the whole widget tree has been re-polished. */
+		QTimer::singleShot(0, this, [this]() {
+			if (ui->previewXContainer)
+				ui->previewXContainer->setFixedHeight(PreviewControlsHeight());
+		});
+	}
+
 	if (event->type() == QEvent::WindowStateChange) {
 		QWindowStateChangeEvent *stateEvent = (QWindowStateChangeEvent *)event;
 

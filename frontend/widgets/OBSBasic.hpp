@@ -330,6 +330,8 @@ protected:
 	virtual bool nativeEvent(const QByteArray &eventType, void *message, qintptr *result) override;
 	virtual void changeEvent(QEvent *event) override;
 
+	int PreviewControlsHeight();
+
 signals:
 	void mainWindowClosed();
 
