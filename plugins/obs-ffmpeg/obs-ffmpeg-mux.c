@@ -1540,10 +1540,16 @@ static void *replay_mux_thread(void *data)
 			goto finish;
 		}
 
-		if (selection_export && (!have_pin_progress || pkt->dts_usec - pin_progress_reported >= 100000)) {
-			pin_progress_reported = pkt->dts_usec;
-			have_pin_progress = true;
-			replay_buffer_cache_set_pin_progress(stream->replay_cache, pkt->dts_usec);
+		/* The mux packet timestamps are shifted to a zero-based timeline.
+		 * Cache GOPs use absolute encoder DTS, so advance the export pin only
+		 * from video packets and restore the offset removed during preparation. */
+		if (selection_export && pkt->type == OBS_ENCODER_VIDEO) {
+			const int64_t pin_progress_usec = pkt->dts_usec + stream->selection_video_dts_offset_usec;
+			if (!have_pin_progress || pin_progress_usec - pin_progress_reported >= 100000) {
+				pin_progress_reported = pin_progress_usec;
+				have_pin_progress = true;
+				replay_buffer_cache_set_pin_progress(stream->replay_cache, pin_progress_usec);
+			}
 		}
 	}
 
@@ -1653,6 +1659,8 @@ static void replay_prepare_packets(struct ffmpeg_muxer *stream, replay_buffer_sn
 	int64_t audio_offsets[MAX_AUDIO_MIXES] = {0};
 	int64_t audio_dts_offsets[MAX_AUDIO_MIXES] = {0};
 
+	stream->selection_video_dts_offset_usec = 0;
+
 	for (size_t i = 0; i < num_packets; i++) {
 		struct encoder_packet *pkt = replay_buffer_snapshot_get_packet(snapshot, i);
 
@@ -1660,6 +1668,7 @@ static void replay_prepare_packets(struct ffmpeg_muxer *stream, replay_buffer_sn
 			if (!found_video) {
 				video_pts_offset = pkt->pts;
 				video_offset = video_pts_offset * 1000000 / pkt->timebase_den;
+				stream->selection_video_dts_offset_usec = video_offset;
 				found_video = true;
 			}
 		} else {

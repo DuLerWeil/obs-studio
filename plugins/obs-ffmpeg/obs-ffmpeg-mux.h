@@ -50,6 +50,10 @@ struct ffmpeg_muxer {
 	pthread_mutex_t save_mutex;
 	bool save_mutex_initialized;
 	bool selection_export;
+	/* replay_prepare_packets shifts video DTS to a zero-based mux timeline.
+	 * Keep the removed offset so cache pin progress can be reported in the
+	 * cache's original absolute timestamp domain. */
+	int64_t selection_video_dts_offset_usec;
 	/* Set while the replay save/export mux thread owns stream->pipe, so a
 	 * failed helper write only fails that file instead of the live output. */
 	bool replay_mux;
