@@ -1012,6 +1012,24 @@ static void player_mark_at_end(replay_buffer_player_t *player)
 	pthread_mutex_unlock(&player->mutex);
 }
 
+/* A hardware decoder that has been disabled must restart from a keyframe.
+ * Reopening a software decoder on the next inter-frame packet cannot recover
+ * the reference pictures that were decoded by the failed hardware context. */
+static void player_restart_after_hardware_failure(replay_buffer_player_t *player, int64_t dts_usec)
+{
+	if (!player->decoder.hw_disabled || player->decoder.decoder || dts_usec == INT64_MIN) {
+		return;
+	}
+
+	pthread_mutex_lock(&player->mutex);
+	if (!player->stopping && !player->paused) {
+		player->seek_time_usec = dts_usec;
+		player->seek_pending = true;
+		pthread_cond_broadcast(&player->cond);
+	}
+	pthread_mutex_unlock(&player->mutex);
+}
+
 /* Resets decoding to the keyframe covering start_usec. Runs on the worker. */
 static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 {
@@ -1250,6 +1268,10 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	const int32_t timebase_num = packet.timebase_num;
 	const int32_t timebase_den = packet.timebase_den;
+	int64_t packet_dts_usec = player_pts_to_usec(packet.dts, timebase_num, timebase_den);
+	if (packet_dts_usec == INT64_MIN) {
+		packet_dts_usec = player->last_dts_usec;
+	}
 
 	const int send_ret = avcodec_send_packet(context, av_packet);
 	av_packet_free(&av_packet);
@@ -1258,6 +1280,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	if (send_ret < 0) {
 		decoder_report_failure(&player->decoder, send_ret);
+		player_restart_after_hardware_failure(player, packet_dts_usec);
 		return true;
 	}
 
@@ -1282,6 +1305,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		}
 		if (ret < 0) {
 			decoder_report_failure(&player->decoder, ret);
+			player_restart_after_hardware_failure(player, packet_dts_usec);
 			break;
 		}
 
@@ -1306,10 +1330,18 @@ static bool player_decode_one(replay_buffer_player_t *player)
 			 * device once; the copy is still far cheaper than decoding the
 			 * whole stream on the CPU. */
 			AVFrame *sw_frame = av_frame_alloc();
-			if (!sw_frame || av_hwframe_transfer_data(sw_frame, frame, 0) < 0) {
-				av_frame_free(&sw_frame);
+			if (!sw_frame) {
 				av_frame_unref(frame);
 				continue;
+			}
+
+			const int transfer_ret = av_hwframe_transfer_data(sw_frame, frame, 0);
+			if (transfer_ret < 0) {
+				av_frame_free(&sw_frame);
+				av_frame_unref(frame);
+				decoder_report_failure(&player->decoder, transfer_ret);
+				player_restart_after_hardware_failure(player, packet_dts_usec);
+				break;
 			}
 			av_frame_copy_props(sw_frame, frame);
 			av_frame_unref(frame);
