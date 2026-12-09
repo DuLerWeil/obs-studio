@@ -1260,12 +1260,16 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	for (;;) {
 		pthread_mutex_lock(&player->mutex);
-		const bool room = !player->stopping && !player->paused && !player->seek_pending &&
-				  player->queue_count < REPLAY_PLAYER_QUEUE_MAX;
+		while (!player->stopping && !player->paused && !player->seek_pending &&
+		       player->queue_count >= REPLAY_PLAYER_QUEUE_MAX) {
+			/* Drain this packet's delayed output before sending another one.
+			 * Otherwise send_packet() can return EAGAIN and the next input
+			 * packet would be lost while the decoder still has frames queued. */
+			pthread_cond_wait(&player->cond, &player->mutex);
+		}
+		const bool active = !player->stopping && !player->paused && !player->seek_pending;
 		pthread_mutex_unlock(&player->mutex);
-		if (!room) {
-			/* Leave the remaining pictures in the decoder; they are
-			 * returned by a later receive call. */
+		if (!active) {
 			break;
 		}
 
