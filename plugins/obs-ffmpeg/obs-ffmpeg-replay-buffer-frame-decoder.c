@@ -1268,7 +1268,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	const int32_t timebase_num = packet.timebase_num;
 	const int32_t timebase_den = packet.timebase_den;
-	int64_t packet_dts_usec = player_pts_to_usec(packet.dts, timebase_num, timebase_den);
+	int64_t packet_dts_usec = packet.dts_usec;
 	if (packet_dts_usec == INT64_MIN) {
 		packet_dts_usec = player->last_dts_usec;
 	}
