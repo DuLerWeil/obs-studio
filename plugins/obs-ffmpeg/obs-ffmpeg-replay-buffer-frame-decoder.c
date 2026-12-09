@@ -1542,6 +1542,22 @@ int replay_buffer_player_next_frame(replay_buffer_player_t *player, uint8_t *dst
 	pthread_mutex_lock(&player->mutex);
 	player->playback_target_usec = target_usec;
 
+	/* Playback follows the wall clock, so above real time several frames become
+	 * due between two ticks. Only the newest of them can still be shown; copying
+	 * the others at full resolution is what makes fast-forward stutter and fall
+	 * behind. Keep the newest due frame and discard the ones before it. */
+	while (player->queue_count > 1 && target_usec != INT64_MIN) {
+		const size_t next_slot = (player->queue_head + 1) % REPLAY_PLAYER_QUEUE_MAX;
+		if (player->queue[next_slot].dts_usec > target_usec)
+			break;
+
+		struct replay_player_frame *stale = &player->queue[player->queue_head];
+		bfree(stale->rgba);
+		stale->rgba = NULL;
+		player->queue_head = next_slot;
+		player->queue_count--;
+	}
+
 	if (player->queue_count > 0) {
 		struct replay_player_frame *frame = &player->queue[player->queue_head];
 		*width = frame->width;
