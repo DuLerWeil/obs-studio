@@ -10,7 +10,6 @@
 
 #include <QAction>
 #include <QApplication>
-#include <QComboBox>
 #include <QEvent>
 #include <QFont>
 #include <QFontMetrics>
@@ -1021,8 +1020,8 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
 
 	/* Alias the widgets the form just created; they stay owned by the panel. The
-	 * rate picker, export-all, go-live and export-selection buttons sit in the
-	 * preview's control row and arrive with SetPreviewRowControls() instead. */
+	 * export-all, go-live and export-selection buttons sit in the preview's
+	 * control row and arrive with SetPreviewRowControls() instead. */
 	cacheLabel_ = ui->replayCacheLabel;
 	timeline_ = ui->replayTimeline;
 	prevButton_ = ui->replayPrevButton;
@@ -1104,12 +1103,10 @@ void OBSReplayPanel::SetContext(OBSBasic *main, OBSQTDisplay *preview)
 	});
 }
 
-void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QComboBox *speedCombo,
-					   QToolButton *saveAllButton, QToolButton *goLiveButton,
-					   QToolButton *exportButton)
+void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QToolButton *saveAllButton,
+					   QToolButton *goLiveButton, QToolButton *exportButton)
 {
 	collapseButton_ = collapseButton;
-	speedCombo_ = speedCombo;
 	saveAllButton_ = saveAllButton;
 	goLiveButton_ = goLiveButton;
 	exportButton_ = exportButton;
@@ -1145,18 +1142,6 @@ void OBSReplayPanel::SetPreviewRowControls(QToolButton *collapseButton, QComboBo
 		exportButton_->setIconSize(navIcon);
 		exportButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
 		exportButton_->setDefaultAction(exportAction_);
-	}
-
-	if (speedCombo_) {
-		/* Playback speed; the player is muted, so this only scales the wall clock
-		 * the frames are paced against. The items are declared in
-		 * OBSReplayControls.ui. */
-		speedCombo_->setCurrentIndex(1);
-		speedCombo_->setFocusPolicy(Qt::NoFocus);
-		speedCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
-		speedCombo_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-		connect(speedCombo_, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
-			&OBSReplayPanel::PlaybackSpeedChanged);
 	}
 
 	if (!collapseButton_) {
@@ -1314,10 +1299,6 @@ void OBSReplayPanel::UpdateReviewState()
 	/* Parked on a historical moment the axis is pinned, so the ruler slides and
 	 * the playhead keeps its screen position; going live releases it again. */
 	timeline_->SetFrozen(reviewing);
-
-	/* The rate picker is only shown while reviewing, so entering or leaving that
-	 * state has to re-run the compactness rules. */
-	UpdateCompactness();
 }
 
 void OBSReplayPanel::AttachReviewDisplay(OBSQTDisplay *display)
@@ -1543,13 +1524,6 @@ void OBSReplayPanel::UpdateCompactness()
 	const bool wideEnough = this->width() >= 520;
 	prevButton_->setVisible(expanded && wideEnough);
 	nextButton_->setVisible(expanded && wideEnough);
-	/* The rate picker only matters while a past moment is being reviewed; at the
-	 * live edge there is nothing to play at a different speed. It is the first
-	 * thing to go when the row gets tight, while the play button stays, because it
-	 * is the primary control. It sits in the preview's control row, so it also
-	 * waits for a running session. */
-	if (speedCombo_)
-		speedCombo_->setVisible(Reviewing() && this->width() >= 440);
 }
 
 void OBSReplayPanel::UpdateCollapsedState()
@@ -1796,8 +1770,6 @@ void OBSReplayPanel::UpdateControls()
 		saveAllButton_->setEnabled(usable);
 	const bool playable = usable && rangeEndUsec_ > rangeStartUsec_;
 	playButton_->setEnabled(playable);
-	if (speedCombo_)
-		speedCombo_->setEnabled(playable);
 	UpdatePlayButton();
 	UpdateGoLiveState();
 	if (exportAction_)
@@ -2232,11 +2204,11 @@ void OBSReplayPanel::PlaybackTick()
 	 * to it, and the playhead follows the frame that was shown last. The target
 	 * stops at the fixed end captured when playback started. */
 	const int64_t elapsed = playbackElapsed_.elapsed();
-	int64_t target = playbackOriginUsec_ + (int64_t)((double)elapsed * 1000.0 * playbackRate_);
-	/* The rate above is what the user asked for, not what the decoder can
-	 * produce. Held back here, the effective rate drops and playback stays
-	 * continuous; otherwise the target runs away and the plugin cuts to a
-	 * keyframe once the gap is large enough. */
+	int64_t target = playbackOriginUsec_ + elapsed * 1000;
+	/* Wall-clock time is not what the decoder can always produce. Held back
+	 * here, the effective rate drops and playback stays continuous; otherwise
+	 * the target runs away and the plugin cuts to a keyframe once the gap is
+	 * large enough. */
 	if (playbackLastUsec_ >= 0 && target - playbackLastUsec_ > kPlaybackLeadUsec) {
 		target = playbackLastUsec_ + kPlaybackLeadUsec;
 	}
@@ -2333,19 +2305,6 @@ void OBSReplayPanel::PlaybackTick()
 	 * resumes from the frame that is actually shown. */
 	if (playbackLastUsec_ < 0 || target >= playbackLastUsec_) {
 		FinishPlayback();
-	}
-}
-
-void OBSReplayPanel::PlaybackSpeedChanged(int index)
-{
-	static const double rates[] = {0.5, 1.0, 2.0, 4.0, 8.0, 16.0};
-	const int count = (int)(sizeof(rates) / sizeof(rates[0]));
-	playbackRate_ = (index >= 0 && index < count) ? rates[index] : 1.0;
-
-	if (playbackPlaying_) {
-		/* Re-anchor the wall clock so the target moment does not jump. */
-		playbackOriginUsec_ = playbackTargetUsec_;
-		playbackElapsed_.restart();
 	}
 }
 

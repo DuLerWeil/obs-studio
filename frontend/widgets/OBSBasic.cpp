@@ -145,9 +145,9 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	/* The replay strip and its fold button are ordinary widgets of OBSBasic.ui:
 	 * the strip is its own row of the preview grid, in the same column as the
 	 * preview's control row so the two keep the same width and the strip hangs
-	 * directly under it. The fold button, the rate picker and the export-all,
-	 * go-live and export-selection buttons are declared in OBSReplayControls.ui
-	 * and hang off the horizontal scroll bar, and the timeline row is declared in
+	 * directly under it. The fold button and the export-all, go-live and
+	 * export-selection buttons are declared in OBSReplayControls.ui and hang off
+	 * the horizontal scroll bar, and the timeline row is declared in
 	 * OBSReplayPanel.ui. Both forms are embedded by OBSBasic.ui; nothing is
 	 * inserted into the preview layout from here, the panel is only told what it
 	 * works with. */
@@ -160,7 +160,6 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	ui->replayControls->SetRowHeight(qMax(PreviewControlsHeight(),
 					      ui->replayControls->SaveAllButton()->sizeHint().height()));
 	ui->replayPanel->SetPreviewRowControls(ui->replayControls->CollapseButton(),
-					       ui->replayControls->SpeedCombo(),
 					       ui->replayControls->SaveAllButton(),
 					       ui->replayControls->GoLiveButton(),
 					       ui->replayControls->ExportButton());

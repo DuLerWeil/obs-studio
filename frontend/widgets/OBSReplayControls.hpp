@@ -8,7 +8,6 @@ namespace Ui {
 class OBSReplayControls;
 }
 
-class QComboBox;
 class QToolButton;
 
 /* Replay controls that sit in the preview's control row, to the right of the
@@ -22,7 +21,6 @@ public:
 	explicit OBSReplayControls(QWidget *parent = nullptr);
 	~OBSReplayControls() override;
 
-	QComboBox *SpeedCombo() const;
 	QToolButton *GoLiveButton() const;
 	QToolButton *SaveAllButton() const;
 	QToolButton *ExportButton() const;
