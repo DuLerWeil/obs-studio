@@ -257,6 +257,9 @@ static void test_get_prev_keyframe_info_is_atomic_lookup(void **state)
 
 	/* After the oldest GOP rolls out, the same lookup resolves against the
 	 * current cache head without a separate relative-ordinal round trip. */
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 1000000);
 	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 3000000, &info));
 	assert_int_equal(info.dts_usec, 2000000);
 	assert_int_equal(info.packet_index, 2);
