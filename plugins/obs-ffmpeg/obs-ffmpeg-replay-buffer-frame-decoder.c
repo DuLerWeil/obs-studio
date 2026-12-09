@@ -1003,8 +1003,10 @@ static void player_clear_queue_locked(replay_buffer_player_t *player)
 static void player_mark_at_end(replay_buffer_player_t *player)
 {
 	pthread_mutex_lock(&player->mutex);
-	player->at_end = true;
-	replay_buffer_cache_clear_playback_pin(player->cache);
+	if (!player->seek_pending) {
+		player->at_end = true;
+		replay_buffer_cache_clear_playback_pin(player->cache);
+	}
 	pthread_mutex_unlock(&player->mutex);
 }
 
@@ -1024,9 +1026,9 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	player->decoder.failures = 0;
 
 	pthread_mutex_lock(&player->mutex);
-	if (player->stopping || player->paused) {
-		/* The player was stopped while this seek was queued; do not take a pin
-		 * here or the cache would keep every GOP after the abandoned start. */
+	if (player->stopping || player->paused || player->seek_pending) {
+		/* The player was stopped or superseded while this seek was queued; do
+		 * not take a pin for an abandoned start. */
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
@@ -1057,7 +1059,7 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	 * has to start on that keyframe. A pin taken from start_usec would leave the
 	 * GOP itself evictable, and the trim would drop it before it is decoded. */
 	pthread_mutex_lock(&player->mutex);
-	if (player->stopping || player->paused) {
+	if (player->stopping || player->paused || player->seek_pending) {
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
@@ -1092,7 +1094,8 @@ static void player_queue_frame(replay_buffer_player_t *player, uint8_t *rgba, ui
 	bool queued = false;
 
 	pthread_mutex_lock(&player->mutex);
-	if (!player->stopping && !player->paused && player->queue_count < REPLAY_PLAYER_QUEUE_MAX) {
+	if (!player->stopping && !player->paused && !player->seek_pending &&
+	    player->queue_count < REPLAY_PLAYER_QUEUE_MAX) {
 		struct replay_player_frame *frame =
 			&player->queue[(player->queue_head + player->queue_count) % REPLAY_PLAYER_QUEUE_MAX];
 		frame->rgba = rgba;
@@ -1112,12 +1115,13 @@ static void player_queue_frame(replay_buffer_player_t *player, uint8_t *rgba, ui
 
 static void player_update_pin(replay_buffer_player_t *player, int64_t dts_usec)
 {
-	if (dts_usec <= player->pin_progress_usec + REPLAY_PLAYER_PIN_STEP_USEC) {
-		return;
+	pthread_mutex_lock(&player->mutex);
+	if (!player->stopping && !player->paused && !player->seek_pending &&
+	    dts_usec > player->pin_progress_usec + REPLAY_PLAYER_PIN_STEP_USEC) {
+		player->pin_progress_usec = dts_usec;
+		replay_buffer_cache_set_playback_pin_progress(player->cache, dts_usec);
 	}
-
-	player->pin_progress_usec = dts_usec;
-	replay_buffer_cache_set_playback_pin_progress(player->cache, dts_usec);
+	pthread_mutex_unlock(&player->mutex);
 }
 
 /* True when the decoded position has fallen far enough behind the moment the
@@ -1185,7 +1189,7 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	/* Moved under the lock stop() clears the pin with, so a stop that wins the
 	 * race cannot leave the cache pinned by this jump. */
 	pthread_mutex_lock(&player->mutex);
-	if (!player->stopping && !player->paused) {
+	if (!player->stopping && !player->paused && !player->seek_pending) {
 		replay_buffer_cache_set_playback_pin(player->cache, info.dts_usec);
 	}
 	pthread_mutex_unlock(&player->mutex);
