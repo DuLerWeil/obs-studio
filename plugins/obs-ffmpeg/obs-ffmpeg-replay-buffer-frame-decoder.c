@@ -1233,8 +1233,14 @@ static bool player_decode_one(replay_buffer_player_t *player)
 	}
 
 	memcpy(av_packet->data, packet.data, packet.size);
-	/* Keep the cursor on this packet if packet allocation fails so the worker
-	 * can retry instead of silently skipping compressed input. */
+	AVFrame *frame = av_frame_alloc();
+	if (!frame) {
+		av_packet_free(&av_packet);
+		obs_encoder_packet_release(&packet);
+		return false;
+	}
+	/* Keep the cursor on this packet if packet or frame allocation fails so
+	 * the worker can retry instead of silently skipping compressed input. */
 	player->cursor++;
 	av_packet->pts = packet.pts;
 	av_packet->dts = packet.dts;
@@ -1252,11 +1258,6 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	if (send_ret < 0) {
 		decoder_report_failure(&player->decoder, send_ret);
-		return true;
-	}
-
-	AVFrame *frame = av_frame_alloc();
-	if (!frame) {
 		return true;
 	}
 
