@@ -1138,23 +1138,24 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	 * be skipped does not repeat the timeline lookup on every decode. */
 	player->last_skip_ns = os_gettime_ns();
 
-	size_t ordinal = 0;
 	struct replay_buffer_keyframe_info info;
-	if (!replay_buffer_cache_find_prev_keyframe(player->cache, target_usec, &ordinal) ||
-	    !replay_buffer_cache_get_keyframe_info(player->cache, ordinal, &info)) {
+	if (!replay_buffer_cache_get_prev_keyframe_info(player->cache, target_usec, &info)) {
 		return;
 	}
-	if (info.dts_usec <= player->last_dts_usec) {
+	if (info.dts_usec <= player->last_dts_usec || info.dts_usec > target_usec) {
 		/* The packets between here and the target are already being decoded
 		 * faster than a jump of one GOP would help; carry on in order. */
 		return;
 	}
 
-	uint64_t index = 0;
+	/* The absolute packet index remains meaningful if older GOPs roll out
+	 * between the lookup and this reference. The active playback pin protects
+	 * this future GOP; stop may clear it, in which case the reference fails. */
 	struct encoder_packet keyframe;
-	if (!replay_buffer_cache_ref_keyframe_at(player->cache, info.dts_usec, &index, &keyframe)) {
+	if (!replay_buffer_cache_ref_packet_at(player->cache, info.packet_index, &keyframe)) {
 		return;
 	}
+	const uint64_t index = info.packet_index;
 
 	const int64_t pts_usec = player_pts_to_usec(keyframe.pts, keyframe.timebase_num, keyframe.timebase_den);
 	if (pts_usec != INT64_MIN) {

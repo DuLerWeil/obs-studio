@@ -231,6 +231,39 @@ static void test_find_prev_next_keyframe(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+static void test_get_prev_keyframe_info_is_atomic_lookup(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	struct replay_buffer_keyframe_info info = {0};
+	assert_false(replay_buffer_cache_get_prev_keyframe_info(cache, 1000000, &info));
+
+	for (int64_t t = 0; t <= 3000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	/* The lookup is strict: a playhead on a keyframe returns its predecessor. */
+	assert_false(replay_buffer_cache_get_prev_keyframe_info(cache, 0, &info));
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 1000000, &info));
+	assert_int_equal(info.dts_usec, 0);
+	assert_int_equal(info.packet_index, 0);
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 2500000, &info));
+	assert_int_equal(info.dts_usec, 2000000);
+	assert_int_equal(info.packet_index, 2);
+
+	/* After the oldest GOP rolls out, the same lookup resolves against the
+	 * current cache head without a separate relative-ordinal round trip. */
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 3000000, &info));
+	assert_int_equal(info.dts_usec, 2000000);
+	assert_int_equal(info.packet_index, 2);
+
+	replay_buffer_cache_destroy(cache);
+}
+
 static void test_zero_time_limit_keeps_history(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1084,6 +1117,7 @@ int main(void)
 		cmocka_unit_test(test_eviction_keeps_index_in_sync),
 		cmocka_unit_test(test_snapshot_survives_clear),
 		cmocka_unit_test(test_find_prev_next_keyframe),
+		cmocka_unit_test(test_get_prev_keyframe_info_is_atomic_lookup),
 		cmocka_unit_test(test_zero_time_limit_keeps_history),
 		cmocka_unit_test(test_range_snapshot_snaps_start_and_truncates_end),
 		cmocka_unit_test(test_range_boundaries_and_clamping),

@@ -844,6 +844,37 @@ bool replay_buffer_cache_find_prev_keyframe(replay_buffer_cache_t *cache, int64_
 	return found;
 }
 
+bool replay_buffer_cache_get_prev_keyframe_info(replay_buffer_cache_t *cache, int64_t time_usec,
+						struct replay_buffer_keyframe_info *info)
+{
+	if (!cache || !info) {
+		return false;
+	}
+
+	memset(info, 0, sizeof(*info));
+
+	bool found = false;
+	pthread_mutex_lock(&cache->mutex);
+
+	const size_t low = cache_gop_lower_bound(cache, time_usec, false);
+	if (low > cache->gops_head) {
+		const size_t best = low - 1;
+		const struct replay_buffer_gop *gop = &cache->gops.array[best];
+		int64_t end_usec = cache->last_dts_usec;
+		if (best + 1 < cache->gops.num) {
+			end_usec = cache->gops.array[best + 1].start_dts_usec;
+		}
+
+		info->packet_index = gop->first_index;
+		info->dts_usec = gop->start_dts_usec;
+		info->duration_usec = end_usec > gop->start_dts_usec ? end_usec - gop->start_dts_usec : 0;
+		found = true;
+	}
+
+	pthread_mutex_unlock(&cache->mutex);
+	return found;
+}
+
 bool replay_buffer_cache_find_next_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal)
 {
 	if (!cache || !ordinal) {

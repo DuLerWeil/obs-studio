@@ -124,6 +124,9 @@ bool replay_buffer_cache_find_keyframe(replay_buffer_cache_t *cache, int64_t tim
  * previous-keyframe action, which must move even when the playhead is already
  * parked on a keyframe and the nearest-keyframe lookup would return it. */
 bool replay_buffer_cache_find_prev_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal);
+/* Returns the previous keyframe and its absolute packet index in one locked lookup. */
+bool replay_buffer_cache_get_prev_keyframe_info(replay_buffer_cache_t *cache, int64_t time_usec,
+						struct replay_buffer_keyframe_info *info);
 /* Ordinal of the first keyframe strictly after time_usec. */
 bool replay_buffer_cache_find_next_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal);
 /* Resolves a requested interval to a decodable range. The start is snapped back
