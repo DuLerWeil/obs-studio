@@ -984,9 +984,6 @@ static void test_playback_and_export_pins_are_independent(void **state)
 	/* Start another export while playback is still active. */
 	replay_buffer_cache_set_pin(cache, 8000000, 9000000);
 
-	/* Start another export while playback is still active. */
-	replay_buffer_cache_set_pin(cache, 8000000, 9000000);
-
 	/* Playback moves forward; the export still protects its own GOP. */
 	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
 	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
