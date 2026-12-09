@@ -1195,6 +1195,9 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	}
 	const uint64_t index = info.packet_index;
 
+	/* A new GOP may not carry a usable PTS. Never reuse the previous GOP's
+	 * presentation offset when that happens. */
+	player->display_offset_usec = 0;
 	const int64_t pts_usec = player_pts_to_usec(keyframe.pts, keyframe.timebase_num, keyframe.timebase_den);
 	if (pts_usec != INT64_MIN) {
 		player->display_offset_usec = pts_usec - keyframe.dts_usec;
