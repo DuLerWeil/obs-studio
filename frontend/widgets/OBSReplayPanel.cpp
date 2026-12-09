@@ -848,7 +848,11 @@ void OBSReplayTimeline::mouseDoubleClickEvent(QMouseEvent *event)
 		emit PositionChanged(position_, true);
 	}
 
-	if (pressHitMarker_ || PlayheadHit(event->pos())) {
+	/* Only a left double click snaps the clip to the playhead. A right double
+	 * click always sets the end under the cursor: after a left double click the
+	 * playhead sits near the new start, so the marker hit test would otherwise
+	 * steal the right click and move the start instead of the end. */
+	if (event->button() == Qt::LeftButton && (pressHitMarker_ || PlayheadHit(event->pos()))) {
 		/* Double clicking the marker aligns a clip end to the keyframe the
 		 * playhead is on; the marker itself stays where it is. */
 		pressHitMarker_ = false;
