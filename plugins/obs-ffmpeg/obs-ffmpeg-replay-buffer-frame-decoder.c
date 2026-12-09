@@ -1037,34 +1037,20 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	pthread_mutex_unlock(&player->mutex);
 
 	struct replay_buffer_keyframe_info info;
-	size_t ordinal = 0;
-	if (!replay_buffer_cache_find_keyframe(player->cache, start_usec, &ordinal) ||
-	    !replay_buffer_cache_get_keyframe_info(player->cache, ordinal, &info)) {
-		player_mark_at_end(player);
-		return;
-	}
-
-	/* find_keyframe() returns the nearest keyframe, which may lie after the
-	 * requested moment; playback has to start on the one before it so the first
-	 * frame shown is not from the future. */
-	if (info.dts_usec > start_usec) {
-		size_t previous = 0;
-		if (replay_buffer_cache_find_prev_keyframe(player->cache, start_usec, &previous) &&
-		    replay_buffer_cache_get_keyframe_info(player->cache, previous, &info)) {
-			/* Keep the earlier keyframe. */
-		}
-	}
-
-	/* The GOP covering the requested moment began at or before it, so the pin
-	 * has to start on that keyframe. A pin taken from start_usec would leave the
-	 * GOP itself evictable, and the trim would drop it before it is decoded. */
+	/* Resolve the covering GOP and pin it atomically. Separate ordinal lookup,
+	 * info lookup and pin calls can race a front-GOP eviction on the encoder
+	 * thread, causing the ordinal to refer to a different keyframe. */
 	pthread_mutex_lock(&player->mutex);
 	if (player->stopping || player->paused || player->seek_pending) {
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
-	replay_buffer_cache_set_playback_pin(player->cache, info.dts_usec);
+	const bool found = replay_buffer_cache_pin_playback_keyframe(player->cache, start_usec, &info);
 	pthread_mutex_unlock(&player->mutex);
+	if (!found) {
+		player_mark_at_end(player);
+		return;
+	}
 
 	uint64_t index = 0;
 	struct encoder_packet keyframe;

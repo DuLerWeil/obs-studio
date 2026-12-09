@@ -1008,6 +1008,48 @@ static void test_playback_and_export_pins_are_independent(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+/* Resolving a playback start and taking its pin must be one cache operation.
+ * The selected GOP then survives rolling eviction until playback advances. */
+static void test_playback_keyframe_lookup_pins_atomically(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	for (int64_t t = 0; t <= 9000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info info = {0};
+	assert_true(replay_buffer_cache_pin_playback_keyframe(cache, 7600000, &info));
+	assert_int_equal(info.dts_usec, 7000000);
+	assert_int_equal(info.packet_index, 7);
+
+	for (int64_t t = 10000000; t <= 12000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	/* The returned keyframe is still ref-able after the cache has rolled. */
+	struct encoder_packet packet = {0};
+	uint64_t packet_index = 0;
+	assert_true(replay_buffer_cache_ref_keyframe_at(cache, info.dts_usec, &packet_index, &packet));
+	assert_int_equal(packet_index, info.packet_index);
+	obs_encoder_packet_release(&packet);
+
+	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+
+	replay_buffer_cache_clear_playback_pin(cache);
+	replay_buffer_cache_destroy(cache);
+}
+
 static void test_reduced_limits_trim_existing_history(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -1050,6 +1092,7 @@ int main(void)
 		cmocka_unit_test(test_push_reports_dropped_packets),
 		cmocka_unit_test(test_block_growth_and_eviction),
 		cmocka_unit_test(test_full_window_stays_stable_and_exports_full_length),
+		cmocka_unit_test(test_playback_keyframe_lookup_pins_atomically),
 		cmocka_unit_test(test_reduced_limits_trim_existing_history),
 		cmocka_unit_test(test_gop_interval_change_adapts),
 		cmocka_unit_test(test_small_max_time_degrades_to_gop_floor),

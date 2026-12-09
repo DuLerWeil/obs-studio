@@ -765,6 +765,48 @@ static size_t cache_nearest_gop(const replay_buffer_cache_t *cache, int64_t time
 	return before <= after ? low - 1 : low;
 }
 
+bool replay_buffer_cache_pin_playback_keyframe(replay_buffer_cache_t *cache, int64_t time_usec,
+					      struct replay_buffer_keyframe_info *info)
+{
+	if (!cache || !info) {
+		return false;
+	}
+
+	memset(info, 0, sizeof(*info));
+
+	bool found = false;
+	pthread_mutex_lock(&cache->mutex);
+
+	const size_t count = cache_gop_count(cache);
+	if (count > 0) {
+		size_t best = cache_nearest_gop(cache, time_usec);
+		if (cache_gop_at(cache, best - cache->gops_head)->start_dts_usec > time_usec &&
+		    best > cache->gops_head) {
+			best--;
+		}
+
+		const struct replay_buffer_gop *gop = &cache->gops.array[best];
+		int64_t end_usec = cache->last_dts_usec;
+		if (best + 1 < cache->gops.num) {
+			end_usec = cache->gops.array[best + 1].start_dts_usec;
+		}
+
+		info->packet_index = gop->first_index;
+		info->dts_usec = gop->start_dts_usec;
+		info->duration_usec = end_usec > gop->start_dts_usec ? end_usec - gop->start_dts_usec : 0;
+
+		/* Resolve and pin under the same lock: a concurrent cache trim cannot
+		 * invalidate the relative GOP position between lookup and protection. */
+		cache->playback_pin_active = true;
+		cache->playback_pin_start_usec = gop->start_dts_usec;
+		cache->playback_pin_progress_usec = gop->start_dts_usec;
+		found = true;
+	}
+
+	pthread_mutex_unlock(&cache->mutex);
+	return found;
+}
+
 bool replay_buffer_cache_find_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal)
 {
 	if (!cache || !ordinal) {
