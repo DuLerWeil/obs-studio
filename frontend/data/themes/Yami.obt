@@ -1280,9 +1280,8 @@ QDateTimeEdit::down-arrow {
 
 /* Replay panel: the flat icon buttons follow the source list expand/collapse
  * toggle, so the strip reads as preview chrome rather than as a toolbar. The
- * rate picker, go-live and export buttons share the preview's control row and
- * are styled with it: the picker below with the scaling picker, the two buttons
- * through their "replay-icon" class. */
+ * go-live and export buttons share the preview's control row and are styled with
+ * it through their "replay-icon" class. */
 
 OBSReplayPanel QToolButton,
 .replay-icon {
@@ -2481,8 +2480,7 @@ OBSBasicAdvAudio #scrollAreaWidgetContents {
 }
 
 #previewScalePercent,
-#previewScalingMode,
-#replaySpeedCombo {
+#previewScalingMode {
     background: transparent;
     color: var(--text_muted);
     font-size: var(--font_xsmall);
@@ -2503,21 +2501,17 @@ OBSBasicAdvAudio #scrollAreaWidgetContents {
     min-width: var(--preview_scale_width);
 }
 
-#previewScalingMode,
-#replaySpeedCombo {
+#previewScalingMode {
     padding: 0px var(--input_text_padding);
     border: 1px solid var(--grey6);
 }
 
 #previewScalingMode:hover,
-#previewScalingMode:focus,
-#replaySpeedCombo:hover,
-#replaySpeedCombo:focus {
+#previewScalingMode:focus {
     border-color: var(--input_border_hover);
 }
 
-#previewScalingMode:on,
-#replaySpeedCombo:on {
+#previewScalingMode:on {
     background-color: var(--input_bg_focus);
     border-color: var(--input_border_focus);
 }

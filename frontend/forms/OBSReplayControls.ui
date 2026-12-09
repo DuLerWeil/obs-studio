@@ -33,46 +33,6 @@
     <number>0</number>
    </property>
    <item>
-    <widget class="QComboBox" name="replaySpeedCombo">
-     <property name="visible">
-      <bool>false</bool>
-     </property>
-     <property name="focusPolicy">
-      <enum>Qt::FocusPolicy::NoFocus</enum>
-     </property>
-     <item>
-      <property name="text">
-       <string>0.5x</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>1x</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>2x</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>4x</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>8x</string>
-      </property>
-     </item>
-     <item>
-      <property name="text">
-       <string>16x</string>
-      </property>
-     </item>
-    </widget>
-   </item>
-   <item>
     <widget class="QToolButton" name="replayGoLiveButton">
      <property name="visible">
       <bool>false</bool>

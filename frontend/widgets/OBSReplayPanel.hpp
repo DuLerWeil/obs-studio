@@ -21,7 +21,6 @@ class OBSReplayPanel;
 
 class OBSBasic;
 class QAction;
-class QComboBox;
 class QHBoxLayout;
 class QLabel;
 class QPainter;
@@ -153,12 +152,11 @@ public:
 	 * once, right after setupUi(). */
 	void SetContext(OBSBasic *main, OBSQTDisplay *preview);
 	/* Hands over the widgets that live in the preview's control row: the fold
-	 * button, the rate picker, and the export-selection, export-all and go-live
-	 * buttons placed beside it. They belong to OBSReplayControls.ui and are only
-	 * driven from here. */
-	void SetPreviewRowControls(QToolButton *collapseButton, QComboBox *speedCombo,
-				   QToolButton *saveAllButton, QToolButton *goLiveButton,
-				   QToolButton *exportButton);
+	 * button and the export-selection, export-all and go-live buttons placed
+	 * beside it. They belong to OBSReplayControls.ui and are only driven from
+	 * here. */
+	void SetPreviewRowControls(QToolButton *collapseButton, QToolButton *saveAllButton,
+				   QToolButton *goLiveButton, QToolButton *exportButton);
 
 public slots:
 	void Start();
@@ -177,7 +175,6 @@ private slots:
 	void ToggleLivePause();
 	void TogglePlayback();
 	void PlaybackTick();
-	void PlaybackSpeedChanged(int index);
 	void GoLive();
 	void PreviousKeyframe();
 	void NextKeyframe();
@@ -234,10 +231,9 @@ private:
 	QToolButton *prevButton_;
 	QToolButton *nextButton_;
 	QToolButton *playButton_;
-	/* Owned by OBSBasic.ui, not by the panel: the rate picker and the export/go-live
-	 * controls live in the preview's control row, so they are tracked weakly and
-	 * simply disappear with the window. */
-	QPointer<QComboBox> speedCombo_;
+	/* Owned by OBSBasic.ui, not by the panel: the export/go-live controls live in
+	 * the preview's control row, so they are tracked weakly and simply disappear
+	 * with the window. */
 	QPointer<QToolButton> saveAllButton_;
 	QPointer<QToolButton> exportButton_;
 	QPointer<QToolButton> goLiveButton_;
@@ -280,7 +276,6 @@ private:
 	 * chasing the live edge, which keeps growing while the buffer records. */
 	int64_t playbackEndUsec_ = 0;
 	int64_t playbackLastUsec_ = -1;
-	double playbackRate_ = 1.0;
 	bool playbackSession_ = false;
 	bool playbackPlaying_ = false;
 	/* Keyframe the playhead and the selection start are parked on, as dts;
