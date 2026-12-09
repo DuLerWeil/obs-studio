@@ -42,6 +42,10 @@ struct replay_buffer_decoder {
 	 * just rebuilt and still carries libswscale's own defaults. */
 	int scaler_colorspace;
 	int scaler_range;
+	int scaler_width;
+	int scaler_height;
+	enum AVPixelFormat scaler_format;
+	bool scaler_configured;
 	bool hdr_reported;
 	bool failed;
 	bool has_extradata;
@@ -453,23 +457,35 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 		return false;
 	}
 
+	if ((size_t)width > (size_t)INT_MAX / 4) {
+		return false;
+	}
 	const size_t row_size = (size_t)width * 4;
 	if ((size_t)height > SIZE_MAX / row_size) {
 		return false;
 	}
 
-	SwsContext *scaler = sws_getCachedContext(decoder->scaler, frame->width, frame->height,
-						  (enum AVPixelFormat)frame->format, width, height, AV_PIX_FMT_RGBA,
-						  SWS_BILINEAR, NULL, NULL, NULL);
-	if (!scaler) {
+	const enum AVPixelFormat format = (enum AVPixelFormat)frame->format;
+	const bool scaler_rebuilt = !decoder->scaler_configured || decoder->scaler_width != width ||
+				    decoder->scaler_height != height || decoder->scaler_format != format;
+	/* sws_getCachedContext() may free the old context when its parameters
+	 * change, including when allocating the replacement fails. Store the
+	 * return value immediately so a failed rebuild cannot leave a dangling
+	 * context for the next frame. */
+	decoder->scaler = sws_getCachedContext(decoder->scaler, width, height, format, width, height,
+					       AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
+	if (!decoder->scaler) {
+		decoder->scaler_configured = false;
 		return false;
 	}
 
-	/* A rebuilt context (resolution or format switch, e.g. 4K <-> 1080p)
-	 * starts over with libswscale's defaults, so the colour description has to
-	 * be applied again even when it did not change. */
-	if (scaler != decoder->scaler) {
-		decoder->scaler = scaler;
+	/* A rebuilt context starts over with libswscale's defaults, so the colour
+	 * description has to be applied again even when it did not change. */
+	if (scaler_rebuilt) {
+		decoder->scaler_width = width;
+		decoder->scaler_height = height;
+		decoder->scaler_format = format;
+		decoder->scaler_configured = true;
 		decoder->scaler_colorspace = -1;
 		decoder->scaler_range = -1;
 	}
@@ -478,12 +494,14 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 	const int src_range = scaler_range_for(frame);
 	if (decoder->scaler_colorspace != colorspace || decoder->scaler_range != src_range) {
 		const int *coefficients = sws_getCoefficients(colorspace);
-		if (sws_setColorspaceDetails(decoder->scaler, coefficients, src_range, coefficients, 1, 0, 1 << 16,
+		if (!coefficients ||
+		    sws_setColorspaceDetails(decoder->scaler, coefficients, src_range, coefficients, 1, 0, 1 << 16,
 					     1 << 16) < 0) {
-			blog(LOG_DEBUG, "[replay] sws_setColorspaceDetails failed, keeping the previous conversion");
+			blog(LOG_DEBUG, "[replay] sws_setColorspaceDetails failed; will retry on the next frame");
+		} else {
+			decoder->scaler_colorspace = colorspace;
+			decoder->scaler_range = src_range;
 		}
-		decoder->scaler_colorspace = colorspace;
-		decoder->scaler_range = src_range;
 	}
 
 	/* PQ/HLG has no tone mapping here: the frame only gets the BT.2020 matrix
@@ -509,7 +527,7 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 	const int scaled = sws_scale(decoder->scaler, (const uint8_t *const *)frame->data, frame->linesize, 0,
 				     frame->height, dst_data, dst_linesize);
 
-	if (scaled <= 0) {
+	if (scaled != height) {
 		bfree(rgba);
 		return false;
 	}
@@ -673,9 +691,14 @@ static void frame_process(replay_buffer_frame_decoder_t *frame_decoder, int64_t 
 		 * open GOP, so take a few video packets after it and keep the first
 		 * picture that comes out. */
 		const size_t max_packets = sizeof(packets) / sizeof(packets[0]);
-		for (uint64_t i = keyframe_index + 1; count < max_packets; i++) {
+		/* Bound the scan itself, not just the number of video packets collected:
+		 * a long run of interleaved audio packets must not delay a newer scrub
+		 * request on the single preview-decoder thread. */
+		const uint64_t max_scan_packets = 32;
+		for (uint64_t scanned = 0; scanned < max_scan_packets && count < max_packets; scanned++) {
 			struct encoder_packet packet;
-			if (!replay_buffer_cache_ref_packet_at(frame_decoder->cache, i, &packet)) {
+			if (!replay_buffer_cache_ref_packet_at(frame_decoder->cache, keyframe_index + 1 + scanned,
+						       &packet)) {
 				break;
 			}
 			if (packet.type != OBS_ENCODER_VIDEO) {
@@ -1000,7 +1023,28 @@ static void player_clear_queue_locked(replay_buffer_player_t *player)
 static void player_mark_at_end(replay_buffer_player_t *player)
 {
 	pthread_mutex_lock(&player->mutex);
-	player->at_end = true;
+	if (!player->seek_pending) {
+		player->at_end = true;
+		replay_buffer_cache_clear_playback_pin(player->cache);
+	}
+	pthread_mutex_unlock(&player->mutex);
+}
+
+/* A hardware decoder that has been disabled must restart from a keyframe.
+ * Reopening a software decoder on the next inter-frame packet cannot recover
+ * the reference pictures that were decoded by the failed hardware context. */
+static void player_restart_after_hardware_failure(replay_buffer_player_t *player, int64_t dts_usec)
+{
+	if (!player->decoder.hw_disabled || player->decoder.decoder || dts_usec == INT64_MIN) {
+		return;
+	}
+
+	pthread_mutex_lock(&player->mutex);
+	if (!player->stopping && !player->paused && !player->seek_pending) {
+		player->seek_time_usec = dts_usec;
+		player->seek_pending = true;
+		pthread_cond_broadcast(&player->cond);
+	}
 	pthread_mutex_unlock(&player->mutex);
 }
 
@@ -1020,9 +1064,9 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	player->decoder.failures = 0;
 
 	pthread_mutex_lock(&player->mutex);
-	if (player->stopping || player->paused) {
-		/* The player was stopped while this seek was queued; do not take a pin
-		 * here or the cache would keep every GOP after the abandoned start. */
+	if (player->stopping || player->paused || player->seek_pending) {
+		/* The player was stopped or superseded while this seek was queued; do
+		 * not take a pin for an abandoned start. */
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
@@ -1031,34 +1075,20 @@ static void player_begin(replay_buffer_player_t *player, int64_t start_usec)
 	pthread_mutex_unlock(&player->mutex);
 
 	struct replay_buffer_keyframe_info info;
-	size_t ordinal = 0;
-	if (!replay_buffer_cache_find_keyframe(player->cache, start_usec, &ordinal) ||
-	    !replay_buffer_cache_get_keyframe_info(player->cache, ordinal, &info)) {
-		player_mark_at_end(player);
-		return;
-	}
-
-	/* find_keyframe() returns the nearest keyframe, which may lie after the
-	 * requested moment; playback has to start on the one before it so the first
-	 * frame shown is not from the future. */
-	if (info.dts_usec > start_usec) {
-		size_t previous = 0;
-		if (replay_buffer_cache_find_prev_keyframe(player->cache, start_usec, &previous) &&
-		    replay_buffer_cache_get_keyframe_info(player->cache, previous, &info)) {
-			/* Keep the earlier keyframe. */
-		}
-	}
-
-	/* The GOP covering the requested moment began at or before it, so the pin
-	 * has to start on that keyframe. A pin taken from start_usec would leave the
-	 * GOP itself evictable, and the trim would drop it before it is decoded. */
+	/* Resolve the covering GOP and pin it atomically. Separate ordinal lookup,
+	 * info lookup and pin calls can race a front-GOP eviction on the encoder
+	 * thread, causing the ordinal to refer to a different keyframe. */
 	pthread_mutex_lock(&player->mutex);
-	if (player->stopping || player->paused) {
+	if (player->stopping || player->paused || player->seek_pending) {
 		pthread_mutex_unlock(&player->mutex);
 		return;
 	}
-	replay_buffer_cache_set_pin(player->cache, info.dts_usec, INT64_MAX);
+	const bool found = replay_buffer_cache_pin_playback_keyframe(player->cache, start_usec, &info);
 	pthread_mutex_unlock(&player->mutex);
+	if (!found) {
+		player_mark_at_end(player);
+		return;
+	}
 
 	uint64_t index = 0;
 	struct encoder_packet keyframe;
@@ -1088,7 +1118,8 @@ static void player_queue_frame(replay_buffer_player_t *player, uint8_t *rgba, ui
 	bool queued = false;
 
 	pthread_mutex_lock(&player->mutex);
-	if (!player->stopping && !player->paused && player->queue_count < REPLAY_PLAYER_QUEUE_MAX) {
+	if (!player->stopping && !player->paused && !player->seek_pending &&
+	    player->queue_count < REPLAY_PLAYER_QUEUE_MAX) {
 		struct replay_player_frame *frame =
 			&player->queue[(player->queue_head + player->queue_count) % REPLAY_PLAYER_QUEUE_MAX];
 		frame->rgba = rgba;
@@ -1108,12 +1139,13 @@ static void player_queue_frame(replay_buffer_player_t *player, uint8_t *rgba, ui
 
 static void player_update_pin(replay_buffer_player_t *player, int64_t dts_usec)
 {
-	if (dts_usec <= player->pin_progress_usec + REPLAY_PLAYER_PIN_STEP_USEC) {
-		return;
+	pthread_mutex_lock(&player->mutex);
+	if (!player->stopping && !player->paused && !player->seek_pending &&
+	    dts_usec > player->pin_progress_usec + REPLAY_PLAYER_PIN_STEP_USEC) {
+		player->pin_progress_usec = dts_usec;
+		replay_buffer_cache_set_playback_pin_progress(player->cache, dts_usec);
 	}
-
-	player->pin_progress_usec = dts_usec;
-	replay_buffer_cache_set_pin_progress(player->cache, dts_usec);
+	pthread_mutex_unlock(&player->mutex);
 }
 
 /* True when the decoded position has fallen far enough behind the moment the
@@ -1144,23 +1176,24 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	 * be skipped does not repeat the timeline lookup on every decode. */
 	player->last_skip_ns = os_gettime_ns();
 
-	size_t ordinal = 0;
 	struct replay_buffer_keyframe_info info;
-	if (!replay_buffer_cache_find_prev_keyframe(player->cache, target_usec, &ordinal) ||
-	    !replay_buffer_cache_get_keyframe_info(player->cache, ordinal, &info)) {
+	if (!replay_buffer_cache_get_prev_keyframe_info(player->cache, target_usec, &info)) {
 		return;
 	}
-	if (info.dts_usec <= player->last_dts_usec) {
+	if (info.dts_usec <= player->last_dts_usec || info.dts_usec > target_usec) {
 		/* The packets between here and the target are already being decoded
 		 * faster than a jump of one GOP would help; carry on in order. */
 		return;
 	}
 
-	uint64_t index = 0;
+	/* The absolute packet index remains meaningful if older GOPs roll out
+	 * between the lookup and this reference. The active playback pin protects
+	 * this future GOP; stop may clear it, in which case the reference fails. */
 	struct encoder_packet keyframe;
-	if (!replay_buffer_cache_ref_keyframe_at(player->cache, info.dts_usec, &index, &keyframe)) {
+	if (!replay_buffer_cache_ref_packet_at(player->cache, info.packet_index, &keyframe)) {
 		return;
 	}
+	const uint64_t index = info.packet_index;
 
 	const int64_t pts_usec = player_pts_to_usec(keyframe.pts, keyframe.timebase_num, keyframe.timebase_den);
 	if (pts_usec != INT64_MIN) {
@@ -1181,8 +1214,8 @@ static void player_skip_ahead(replay_buffer_player_t *player, int64_t target_use
 	/* Moved under the lock stop() clears the pin with, so a stop that wins the
 	 * race cannot leave the cache pinned by this jump. */
 	pthread_mutex_lock(&player->mutex);
-	if (!player->stopping && !player->paused) {
-		replay_buffer_cache_set_pin(player->cache, info.dts_usec, INT64_MAX);
+	if (!player->stopping && !player->paused && !player->seek_pending) {
+		replay_buffer_cache_set_playback_pin(player->cache, info.dts_usec);
 	}
 	pthread_mutex_unlock(&player->mutex);
 }
@@ -1209,10 +1242,9 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		player_mark_at_end(player);
 		return false;
 	}
-	player->cursor++;
-
 	if (packet.type != OBS_ENCODER_VIDEO || !packet.data || !packet.size ||
 	    packet.size > (size_t)INT_MAX) {
+		player->cursor++;
 		obs_encoder_packet_release(&packet);
 		return true;
 	}
@@ -1237,6 +1269,15 @@ static bool player_decode_one(replay_buffer_player_t *player)
 	}
 
 	memcpy(av_packet->data, packet.data, packet.size);
+	AVFrame *frame = av_frame_alloc();
+	if (!frame) {
+		av_packet_free(&av_packet);
+		obs_encoder_packet_release(&packet);
+		return false;
+	}
+	/* Keep the cursor on this packet if packet or frame allocation fails so
+	 * the worker can retry instead of silently skipping compressed input. */
+	player->cursor++;
 	av_packet->pts = packet.pts;
 	av_packet->dts = packet.dts;
 	if (packet.keyframe) {
@@ -1245,6 +1286,10 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	const int32_t timebase_num = packet.timebase_num;
 	const int32_t timebase_den = packet.timebase_den;
+	int64_t packet_dts_usec = packet.dts_usec;
+	if (packet_dts_usec == INT64_MIN) {
+		packet_dts_usec = player->last_dts_usec;
+	}
 
 	const int send_ret = avcodec_send_packet(context, av_packet);
 	av_packet_free(&av_packet);
@@ -1253,22 +1298,22 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	if (send_ret < 0) {
 		decoder_report_failure(&player->decoder, send_ret);
-		return true;
-	}
-
-	AVFrame *frame = av_frame_alloc();
-	if (!frame) {
+		player_restart_after_hardware_failure(player, packet_dts_usec);
 		return true;
 	}
 
 	for (;;) {
 		pthread_mutex_lock(&player->mutex);
-		const bool room = !player->stopping && !player->paused &&
-				  player->queue_count < REPLAY_PLAYER_QUEUE_MAX;
+		while (!player->stopping && !player->paused && !player->seek_pending &&
+		       player->queue_count >= REPLAY_PLAYER_QUEUE_MAX) {
+			/* Drain this packet's delayed output before sending another one.
+			 * Otherwise send_packet() can return EAGAIN and the next input
+			 * packet would be lost while the decoder still has frames queued. */
+			pthread_cond_wait(&player->cond, &player->mutex);
+		}
+		const bool active = !player->stopping && !player->paused && !player->seek_pending;
 		pthread_mutex_unlock(&player->mutex);
-		if (!room) {
-			/* Leave the remaining pictures in the decoder; they are
-			 * returned by a later receive call. */
+		if (!active) {
 			break;
 		}
 
@@ -1278,6 +1323,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		}
 		if (ret < 0) {
 			decoder_report_failure(&player->decoder, ret);
+			player_restart_after_hardware_failure(player, packet_dts_usec);
 			break;
 		}
 
@@ -1302,12 +1348,24 @@ static bool player_decode_one(replay_buffer_player_t *player)
 			 * device once; the copy is still far cheaper than decoding the
 			 * whole stream on the CPU. */
 			AVFrame *sw_frame = av_frame_alloc();
-			if (!sw_frame || av_hwframe_transfer_data(sw_frame, frame, 0) < 0) {
+			if (!sw_frame) {
+				av_frame_unref(frame);
+				continue;
+			}
+
+			const int transfer_ret = av_hwframe_transfer_data(sw_frame, frame, 0);
+			if (transfer_ret < 0) {
+				av_frame_free(&sw_frame);
+				av_frame_unref(frame);
+				decoder_report_failure(&player->decoder, transfer_ret);
+				player_restart_after_hardware_failure(player, packet_dts_usec);
+				break;
+			}
+			if (av_frame_copy_props(sw_frame, frame) < 0) {
 				av_frame_free(&sw_frame);
 				av_frame_unref(frame);
 				continue;
 			}
-			av_frame_copy_props(sw_frame, frame);
 			av_frame_unref(frame);
 			av_frame_move_ref(frame, sw_frame);
 			av_frame_free(&sw_frame);
@@ -1437,6 +1495,9 @@ bool replay_buffer_player_start(replay_buffer_player_t *player, int64_t start_us
 	bool accepted = false;
 	pthread_mutex_lock(&player->mutex);
 	if (!player->stopping) {
+		/* Discard frames from the old position immediately. Otherwise a full
+		 * queue keeps the worker asleep before it can consume seek_pending. */
+		player_clear_queue_locked(player);
 		player->paused = false;
 		player->seek_pending = true;
 		player->seek_time_usec = start_usec;
@@ -1463,7 +1524,7 @@ void replay_buffer_player_stop(replay_buffer_player_t *player)
 	player->at_end = true;
 	/* Released under the same lock the seek takes its pin with, so a seek that
 	 * lost the race cannot leave the cache pinned afterwards. */
-	replay_buffer_cache_clear_pin(player->cache);
+	replay_buffer_cache_clear_playback_pin(player->cache);
 	pthread_cond_broadcast(&player->cond);
 	pthread_mutex_unlock(&player->mutex);
 }
@@ -1546,7 +1607,7 @@ void replay_buffer_player_destroy(replay_buffer_player_t *player)
 		pthread_join(player->thread, NULL);
 	}
 
-	replay_buffer_cache_clear_pin(player->cache);
+	replay_buffer_cache_clear_playback_pin(player->cache);
 	replay_buffer_frame_decoder_free_decoder(&player->decoder);
 	pthread_cond_destroy(&player->cond);
 	pthread_mutex_destroy(&player->mutex);
