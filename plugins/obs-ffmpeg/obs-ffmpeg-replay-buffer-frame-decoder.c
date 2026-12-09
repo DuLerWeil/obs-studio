@@ -921,12 +921,14 @@ void replay_buffer_frame_decoder_destroy(replay_buffer_frame_decoder_t *frame_de
 /* Pin updates take the cache lock and may trim, so only advance the pin every
  * this many microseconds of playback. */
 #define REPLAY_PLAYER_PIN_STEP_USEC 100000
-/* When the requested rate outruns what the decoder can produce, the frames in
- * between are dropped: the worker jumps to a keyframe near the moment that is
- * due instead of decoding every GOP. This is how far behind that moment the
- * decoded position may fall before the jump, and how often jumps may happen so
- * a slow decoder does not spend all its time re-seeking. */
-#define REPLAY_PLAYER_SKIP_LAG_USEC 300000
+/* When the requested rate outruns what the decoder can produce, the worker
+ * keeps decoding every frame and lets the effective rate fall below the one
+ * requested, which looks like continuous fast-forward. Only when the decoded
+ * position falls this far behind the moment that is due does it jump ahead to
+ * a keyframe near that moment, cutting out a stretch of video. Keeping the
+ * threshold large makes that cut a last resort rather than something that
+ * happens every few hundred milliseconds. */
+#define REPLAY_PLAYER_SKIP_LAG_USEC 5000000
 #define REPLAY_PLAYER_SKIP_INTERVAL_NS 100000000LL
 
 struct replay_player_frame {
