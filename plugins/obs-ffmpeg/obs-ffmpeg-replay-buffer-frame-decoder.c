@@ -1022,7 +1022,7 @@ static void player_restart_after_hardware_failure(replay_buffer_player_t *player
 	}
 
 	pthread_mutex_lock(&player->mutex);
-	if (!player->stopping && !player->paused) {
+	if (!player->stopping && !player->paused && !player->seek_pending) {
 		player->seek_time_usec = dts_usec;
 		player->seek_pending = true;
 		pthread_cond_broadcast(&player->cond);
