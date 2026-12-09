@@ -457,8 +457,11 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 		return false;
 	}
 
+	if ((size_t)width > (size_t)INT_MAX / 4) {
+		return false;
+	}
 	const size_t row_size = (size_t)width * 4;
-	if (row_size > INT_MAX || (size_t)height > SIZE_MAX / row_size) {
+	if ((size_t)height > SIZE_MAX / row_size) {
 		return false;
 	}
 
@@ -491,12 +494,14 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 	const int src_range = scaler_range_for(frame);
 	if (decoder->scaler_colorspace != colorspace || decoder->scaler_range != src_range) {
 		const int *coefficients = sws_getCoefficients(colorspace);
-		if (sws_setColorspaceDetails(decoder->scaler, coefficients, src_range, coefficients, 1, 0, 1 << 16,
+		if (!coefficients ||
+		    sws_setColorspaceDetails(decoder->scaler, coefficients, src_range, coefficients, 1, 0, 1 << 16,
 					     1 << 16) < 0) {
-			blog(LOG_DEBUG, "[replay] sws_setColorspaceDetails failed, keeping the previous conversion");
+			blog(LOG_DEBUG, "[replay] sws_setColorspaceDetails failed; will retry on the next frame");
+		} else {
+			decoder->scaler_colorspace = colorspace;
+			decoder->scaler_range = src_range;
 		}
-		decoder->scaler_colorspace = colorspace;
-		decoder->scaler_range = src_range;
 	}
 
 	/* PQ/HLG has no tone mapping here: the frame only gets the BT.2020 matrix
