@@ -976,6 +976,11 @@ static void test_playback_and_export_pins_are_independent(void **state)
 	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
 	assert_int_equal(oldest.dts_usec, 7000000);
 
+	int64_t window_start = 0;
+	int64_t window_end = 0;
+	assert_true(replay_buffer_cache_get_time_range(cache, &window_start, &window_end));
+	assert_int_equal(window_start, 7000000);
+
 	/* Finishing the export must not release playback's older GOP. */
 	replay_buffer_cache_clear_pin(cache);
 	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
@@ -988,6 +993,8 @@ static void test_playback_and_export_pins_are_independent(void **state)
 	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
 	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
 	assert_int_equal(oldest.dts_usec, 8000000);
+	assert_true(replay_buffer_cache_get_time_range(cache, &window_start, &window_end));
+	assert_int_equal(window_start, 8000000);
 
 	/* Stopping playback must not release the export's protection either. */
 	replay_buffer_cache_clear_playback_pin(cache);

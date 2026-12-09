@@ -630,8 +630,12 @@ static int64_t cache_window_start_usec(const replay_buffer_cache_t *cache)
 	/* A pin (export or playback) keeps GOPs behind the configured window alive.
 	 * Expose them as well, otherwise the UI would show a start later than the
 	 * frames the caller is still working with. */
-	if (cache->pin_active && cache->pin_start_usec < start && cache->pin_start_usec > cache->first_dts_usec) {
+	if (cache->pin_active && cache->pin_start_usec < start && cache->pin_start_usec >= cache->first_dts_usec) {
 		start = cache->pin_start_usec;
+	}
+	if (cache->playback_pin_active && cache->playback_pin_start_usec < start &&
+	    cache->playback_pin_start_usec >= cache->first_dts_usec) {
+		start = cache->playback_pin_start_usec;
 	}
 
 	return start;
