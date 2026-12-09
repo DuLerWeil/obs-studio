@@ -42,6 +42,10 @@ struct replay_buffer_decoder {
 	 * just rebuilt and still carries libswscale's own defaults. */
 	int scaler_colorspace;
 	int scaler_range;
+	int scaler_width;
+	int scaler_height;
+	enum AVPixelFormat scaler_format;
+	bool scaler_configured;
 	bool hdr_reported;
 	bool failed;
 	bool has_extradata;
@@ -454,22 +458,31 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 	}
 
 	const size_t row_size = (size_t)width * 4;
-	if ((size_t)height > SIZE_MAX / row_size) {
+	if (row_size > INT_MAX || (size_t)height > SIZE_MAX / row_size) {
 		return false;
 	}
 
-	SwsContext *scaler = sws_getCachedContext(decoder->scaler, frame->width, frame->height,
-						  (enum AVPixelFormat)frame->format, width, height, AV_PIX_FMT_RGBA,
-						  SWS_BILINEAR, NULL, NULL, NULL);
-	if (!scaler) {
+	const enum AVPixelFormat format = (enum AVPixelFormat)frame->format;
+	const bool scaler_rebuilt = !decoder->scaler_configured || decoder->scaler_width != width ||
+				    decoder->scaler_height != height || decoder->scaler_format != format;
+	/* sws_getCachedContext() may free the old context when its parameters
+	 * change, including when allocating the replacement fails. Store the
+	 * return value immediately so a failed rebuild cannot leave a dangling
+	 * context for the next frame. */
+	decoder->scaler = sws_getCachedContext(decoder->scaler, width, height, format, width, height,
+					       AV_PIX_FMT_RGBA, SWS_BILINEAR, NULL, NULL, NULL);
+	if (!decoder->scaler) {
+		decoder->scaler_configured = false;
 		return false;
 	}
 
-	/* A rebuilt context (resolution or format switch, e.g. 4K <-> 1080p)
-	 * starts over with libswscale's defaults, so the colour description has to
-	 * be applied again even when it did not change. */
-	if (scaler != decoder->scaler) {
-		decoder->scaler = scaler;
+	/* A rebuilt context starts over with libswscale's defaults, so the colour
+	 * description has to be applied again even when it did not change. */
+	if (scaler_rebuilt) {
+		decoder->scaler_width = width;
+		decoder->scaler_height = height;
+		decoder->scaler_format = format;
+		decoder->scaler_configured = true;
 		decoder->scaler_colorspace = -1;
 		decoder->scaler_range = -1;
 	}
@@ -509,7 +522,7 @@ static bool decoder_scale_frame(struct replay_buffer_decoder *decoder, const AVF
 	const int scaled = sws_scale(decoder->scaler, (const uint8_t *const *)frame->data, frame->linesize, 0,
 				     frame->height, dst_data, dst_linesize);
 
-	if (scaled <= 0) {
+	if (scaled != height) {
 		bfree(rgba);
 		return false;
 	}
@@ -1343,7 +1356,11 @@ static bool player_decode_one(replay_buffer_player_t *player)
 				player_restart_after_hardware_failure(player, packet_dts_usec);
 				break;
 			}
-			av_frame_copy_props(sw_frame, frame);
+			if (av_frame_copy_props(sw_frame, frame) < 0) {
+				av_frame_free(&sw_frame);
+				av_frame_unref(frame);
+				continue;
+			}
 			av_frame_unref(frame);
 			av_frame_move_ref(frame, sw_frame);
 			av_frame_free(&sw_frame);
