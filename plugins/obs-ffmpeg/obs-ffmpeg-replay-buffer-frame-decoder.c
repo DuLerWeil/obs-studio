@@ -1271,7 +1271,7 @@ static bool player_decode_one(replay_buffer_player_t *player)
 
 	for (;;) {
 		pthread_mutex_lock(&player->mutex);
-		const bool room = !player->stopping && !player->paused &&
+		const bool room = !player->stopping && !player->paused && !player->seek_pending &&
 				  player->queue_count < REPLAY_PLAYER_QUEUE_MAX;
 		pthread_mutex_unlock(&player->mutex);
 		if (!room) {
