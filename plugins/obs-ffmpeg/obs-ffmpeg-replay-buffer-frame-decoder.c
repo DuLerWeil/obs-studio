@@ -1206,10 +1206,9 @@ static bool player_decode_one(replay_buffer_player_t *player)
 		player_mark_at_end(player);
 		return false;
 	}
-	player->cursor++;
-
 	if (packet.type != OBS_ENCODER_VIDEO || !packet.data || !packet.size ||
 	    packet.size > (size_t)INT_MAX) {
+		player->cursor++;
 		obs_encoder_packet_release(&packet);
 		return true;
 	}
@@ -1234,6 +1233,9 @@ static bool player_decode_one(replay_buffer_player_t *player)
 	}
 
 	memcpy(av_packet->data, packet.data, packet.size);
+	/* Keep the cursor on this packet if packet allocation fails so the worker
+	 * can retry instead of silently skipping compressed input. */
+	player->cursor++;
 	av_packet->pts = packet.pts;
 	av_packet->dts = packet.dts;
 	if (packet.keyframe) {
