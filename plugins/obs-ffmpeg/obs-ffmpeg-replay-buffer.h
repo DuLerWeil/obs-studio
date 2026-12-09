@@ -87,8 +87,9 @@ void replay_buffer_cache_set_pin_progress(replay_buffer_cache_t *cache, int64_t 
 /* Removes the export protection and trims once. Safe when nothing is pinned. */
 void replay_buffer_cache_clear_pin(replay_buffer_cache_t *cache);
 
-/* Atomically resolves the keyframe at or immediately before time_usec and
- * pins its GOP for playback. The returned info remains protected from trimming. */
+/* Atomically resolves the keyframe at or before time_usec (or the oldest
+ * buffered GOP when time_usec predates the cache) and pins it for playback.
+ * The returned info remains protected from trimming. */
 bool replay_buffer_cache_pin_playback_keyframe(replay_buffer_cache_t *cache, int64_t time_usec,
 					       struct replay_buffer_keyframe_info *info);
 /* Independent open-ended protection for sequential playback. */
