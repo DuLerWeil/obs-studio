@@ -231,6 +231,42 @@ static void test_find_prev_next_keyframe(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+static void test_get_prev_keyframe_info_is_atomic_lookup(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	struct replay_buffer_keyframe_info info = {0};
+	assert_false(replay_buffer_cache_get_prev_keyframe_info(cache, 1000000, &info));
+
+	for (int64_t t = 0; t <= 3000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	/* The lookup is strict: a playhead on a keyframe returns its predecessor. */
+	assert_false(replay_buffer_cache_get_prev_keyframe_info(cache, 0, &info));
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 1000000, &info));
+	assert_int_equal(info.dts_usec, 0);
+	assert_int_equal(info.packet_index, 0);
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 2500000, &info));
+	assert_int_equal(info.dts_usec, 2000000);
+	assert_int_equal(info.packet_index, 2);
+
+	/* After the oldest GOP rolls out, the same lookup resolves against the
+	 * current cache head without a separate relative-ordinal round trip. */
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 1000000);
+	assert_true(replay_buffer_cache_get_prev_keyframe_info(cache, 3000000, &info));
+	assert_int_equal(info.dts_usec, 2000000);
+	assert_int_equal(info.packet_index, 2);
+
+	replay_buffer_cache_destroy(cache);
+}
+
 static void test_zero_time_limit_keeps_history(void **state)
 {
 	UNUSED_PARAMETER(state);
@@ -951,6 +987,132 @@ static void test_selection_start_follows_surviving_keyframes(void **state)
 	replay_buffer_cache_destroy(cache);
 }
 
+/* Playback and selection export may overlap; their cache protection must
+ * advance and clear independently. */
+static void test_playback_and_export_pins_are_independent(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	for (int64_t t = 0; t <= 9000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	replay_buffer_cache_set_playback_pin(cache, 7000000);
+	replay_buffer_cache_set_pin(cache, 8000000, 9000000);
+
+	for (int64_t t = 10000000; t <= 12000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	int64_t window_start = 0;
+	int64_t window_end = 0;
+	assert_true(replay_buffer_cache_get_time_range(cache, &window_start, &window_end));
+	assert_int_equal(window_start, 7000000);
+
+	/* Finishing the export must not release playback's older GOP. */
+	replay_buffer_cache_clear_pin(cache);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	/* Start another export while playback is still active. */
+	replay_buffer_cache_set_pin(cache, 8000000, 9000000);
+
+	/* Playback moves forward; the export still protects its own GOP. */
+	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+	assert_true(replay_buffer_cache_get_time_range(cache, &window_start, &window_end));
+	assert_int_equal(window_start, 8000000);
+
+	/* Stopping playback must not release the export's protection either. */
+	replay_buffer_cache_clear_playback_pin(cache);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+
+	replay_buffer_cache_set_pin_progress(cache, 9000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 9000000);
+
+	replay_buffer_cache_destroy(cache);
+}
+
+/* Resolving a playback start and taking its pin must be one cache operation.
+ * The selected GOP then survives rolling eviction until playback advances. */
+static void test_playback_keyframe_lookup_pins_atomically(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 2000000);
+
+	for (int64_t t = 0; t <= 9000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info info = {0};
+	assert_true(replay_buffer_cache_pin_playback_keyframe(cache, 7600000, &info));
+	assert_int_equal(info.dts_usec, 7000000);
+	assert_int_equal(info.packet_index, 7);
+
+	for (int64_t t = 10000000; t <= 12000000; t += 1000000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, true, t, 100, false));
+	}
+
+	struct replay_buffer_keyframe_info oldest = {0};
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 7000000);
+
+	/* The returned keyframe is still ref-able after the cache has rolled. */
+	struct encoder_packet packet = {0};
+	uint64_t packet_index = 0;
+	assert_true(replay_buffer_cache_ref_keyframe_at(cache, info.dts_usec, &packet_index, &packet));
+	assert_int_equal(packet_index, info.packet_index);
+	obs_encoder_packet_release(&packet);
+
+	replay_buffer_cache_set_playback_pin_progress(cache, 8000000);
+	assert_true(replay_buffer_cache_get_keyframe_info(cache, 0, &oldest));
+	assert_int_equal(oldest.dts_usec, 8000000);
+
+	replay_buffer_cache_clear_playback_pin(cache);
+	replay_buffer_cache_destroy(cache);
+}
+
+static void test_reduced_limits_trim_existing_history(void **state)
+{
+	UNUSED_PARAMETER(state);
+
+	replay_buffer_cache_t *cache = replay_buffer_cache_create(0);
+	assert_non_null(cache);
+	replay_buffer_cache_set_limits(cache, 0, 20000000);
+
+	for (int64_t t = 0; t <= 30000000; t += 100000) {
+		assert_true(push_packet(cache, OBS_ENCODER_VIDEO, (t % 1000000) == 0, t, 100, false));
+	}
+
+	struct replay_buffer_cache_info before = {0};
+	replay_buffer_cache_get_info(cache, &before);
+	assert_true(before.packet_count > 0);
+
+	/* A settings change must reclaim old packets without waiting for a push. */
+	replay_buffer_cache_set_limits(cache, 0, 5000000);
+
+	struct replay_buffer_cache_info after = {0};
+	replay_buffer_cache_get_info(cache, &after);
+	assert_true(after.packet_count < before.packet_count);
+	assert_int_equal(after.end_usec - after.start_usec, 5000000);
+
+	replay_buffer_cache_destroy(cache);
+}
+
 int main(void)
 {
 	const struct CMUnitTest tests[] = {
@@ -958,6 +1120,7 @@ int main(void)
 		cmocka_unit_test(test_eviction_keeps_index_in_sync),
 		cmocka_unit_test(test_snapshot_survives_clear),
 		cmocka_unit_test(test_find_prev_next_keyframe),
+		cmocka_unit_test(test_get_prev_keyframe_info_is_atomic_lookup),
 		cmocka_unit_test(test_zero_time_limit_keeps_history),
 		cmocka_unit_test(test_range_snapshot_snaps_start_and_truncates_end),
 		cmocka_unit_test(test_range_boundaries_and_clamping),
@@ -966,10 +1129,13 @@ int main(void)
 		cmocka_unit_test(test_push_reports_dropped_packets),
 		cmocka_unit_test(test_block_growth_and_eviction),
 		cmocka_unit_test(test_full_window_stays_stable_and_exports_full_length),
+		cmocka_unit_test(test_playback_keyframe_lookup_pins_atomically),
+		cmocka_unit_test(test_reduced_limits_trim_existing_history),
 		cmocka_unit_test(test_gop_interval_change_adapts),
 		cmocka_unit_test(test_small_max_time_degrades_to_gop_floor),
 		cmocka_unit_test(test_evicted_anchor_stops_resolving),
 		cmocka_unit_test(test_pin_protects_only_unwritten_gops),
+		cmocka_unit_test(test_playback_and_export_pins_are_independent),
 		cmocka_unit_test(test_pin_ignores_gops_before_export_start),
 		cmocka_unit_test(test_clear_resets_pin),
 		cmocka_unit_test(test_selection_start_follows_surviving_keyframes),

@@ -27,9 +27,10 @@
  *     degrades to roughly one GOP of history instead of an empty window;
  *   - max_size_bytes counts packet payload only, not the per-slot and per-block
  *     bookkeeping. A tight size limit wins over the time coverage;
- *   - a running selection export pins the GOPs it has not written yet, so the
- *     limits are only exceeded by that backlog; already written history is
- *     retired normally.
+ *   - a running selection export pins the GOPs it has not written yet, and
+ *     active playback independently pins the GOPs it has not decoded yet.
+ *     Either backlog can exceed the limits temporarily; clearing or advancing
+ *     one pin never changes the protection held by the other.
  */
 
 struct replay_buffer_keyframe_info {
@@ -83,8 +84,18 @@ void replay_buffer_cache_set_pin(replay_buffer_cache_t *cache, int64_t start_use
 /* Advances the export write watermark (throttled by the mux thread). Trims
  * whatever the protection no longer needs. */
 void replay_buffer_cache_set_pin_progress(replay_buffer_cache_t *cache, int64_t dts_usec);
-/* Removes the protection and trims once. Safe to call when nothing is pinned. */
+/* Removes the export protection and trims once. Safe when nothing is pinned. */
 void replay_buffer_cache_clear_pin(replay_buffer_cache_t *cache);
+
+/* Atomically resolves the keyframe at or before time_usec (or the oldest
+ * buffered GOP when time_usec predates the cache) and pins it for playback.
+ * The returned info remains protected from trimming. */
+bool replay_buffer_cache_pin_playback_keyframe(replay_buffer_cache_t *cache, int64_t time_usec,
+					       struct replay_buffer_keyframe_info *info);
+/* Independent open-ended protection for sequential playback. */
+void replay_buffer_cache_set_playback_pin(replay_buffer_cache_t *cache, int64_t start_usec);
+void replay_buffer_cache_set_playback_pin_progress(replay_buffer_cache_t *cache, int64_t dts_usec);
+void replay_buffer_cache_clear_playback_pin(replay_buffer_cache_t *cache);
 
 /* Drops all packets and keyframes, keeping the configured limits. Also resets
  * the drop counters and waits for a new video keyframe again. */
@@ -113,6 +124,9 @@ bool replay_buffer_cache_find_keyframe(replay_buffer_cache_t *cache, int64_t tim
  * previous-keyframe action, which must move even when the playhead is already
  * parked on a keyframe and the nearest-keyframe lookup would return it. */
 bool replay_buffer_cache_find_prev_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal);
+/* Returns the previous keyframe and its absolute packet index in one locked lookup. */
+bool replay_buffer_cache_get_prev_keyframe_info(replay_buffer_cache_t *cache, int64_t time_usec,
+						struct replay_buffer_keyframe_info *info);
 /* Ordinal of the first keyframe strictly after time_usec. */
 bool replay_buffer_cache_find_next_keyframe(replay_buffer_cache_t *cache, int64_t time_usec, size_t *ordinal);
 /* Resolves a requested interval to a decodable range. The start is snapped back
