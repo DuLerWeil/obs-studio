@@ -1441,6 +1441,9 @@ bool replay_buffer_player_start(replay_buffer_player_t *player, int64_t start_us
 	bool accepted = false;
 	pthread_mutex_lock(&player->mutex);
 	if (!player->stopping) {
+		/* Discard frames from the old position immediately. Otherwise a full
+		 * queue keeps the worker asleep before it can consume seek_pending. */
+		player_clear_queue_locked(player);
 		player->paused = false;
 		player->seek_pending = true;
 		player->seek_time_usec = start_usec;
