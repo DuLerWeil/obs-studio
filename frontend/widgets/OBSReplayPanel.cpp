@@ -66,6 +66,11 @@ constexpr int64_t kMinZoomSpan = 2000000;
  * the helper is stuck. The timer only frees the UI; it never kills the mux. */
 constexpr int kExportTimeoutMs = 30000;
 
+/* Keep the wall-clock target close to the last frame actually shown. If the
+ * decoder cannot sustain the selected rate, playback slows instead of
+ * accumulating latency and repeatedly skipping to later keyframes. */
+constexpr int64_t kPlaybackLeadUsec = 500000;
+
 /* Same tick colour the mixer's volume scale uses (VolumeSlider::paintEvent),
  * so the two scales read as the same control. */
 constexpr int kRulerTickRed = 91;
@@ -843,7 +848,7 @@ void OBSReplayTimeline::mouseDoubleClickEvent(QMouseEvent *event)
 		emit PositionChanged(position_, true);
 	}
 
-	if (pressHitMarker_ || PlayheadHit(event->pos())) {
+	if (event->button() == Qt::LeftButton && (pressHitMarker_ || PlayheadHit(event->pos()))) {
 		/* Double clicking the marker aligns a clip end to the keyframe the
 		 * playhead is on; the marker itself stays where it is. */
 		pressHitMarker_ = false;
@@ -1059,8 +1064,9 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	exportTimer_.setInterval(200);
 	connect(&exportTimer_, &QTimer::timeout, this, &OBSReplayPanel::PollExport);
 
-	/* 60 Hz is the usual output cadence; the target moment comes from the wall
-	 * clock, so a missed tick only repeats the previous frame. */
+	/* 60 Hz is the usual output cadence; use a precise timer so platform timer
+	 * quantisation does not add visible repeats at this interval. */
+	playbackTimer_.setTimerType(Qt::PreciseTimer);
 	playbackTimer_.setInterval(16);
 	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
 
@@ -2221,6 +2227,11 @@ void OBSReplayPanel::PlaybackTick()
 	 * stops at the fixed end captured when playback started. */
 	const int64_t elapsed = playbackElapsed_.elapsed();
 	int64_t target = playbackOriginUsec_ + (int64_t)((double)elapsed * 1000.0 * playbackRate_);
+	/* The requested rate is not necessarily the rate the decoder can sustain.
+	 * Limit lead over the frame on screen so playback remains continuous. */
+	if (playbackLastUsec_ >= 0 && target - playbackLastUsec_ > kPlaybackLeadUsec) {
+		target = playbackLastUsec_ + kPlaybackLeadUsec;
+	}
 	if (target > playbackEndUsec_) {
 		target = playbackEndUsec_;
 	}
