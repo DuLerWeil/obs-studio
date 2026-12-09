@@ -66,9 +66,9 @@ constexpr int64_t kMinZoomSpan = 2000000;
  * the helper is stuck. The timer only frees the UI; it never kills the mux. */
 constexpr int kExportTimeoutMs = 30000;
 
-/* Keep the wall-clock target close to the last frame actually shown. If the
- * decoder cannot sustain the selected rate, playback slows instead of
- * accumulating latency and repeatedly skipping to later keyframes. */
+/* How far the wall clock may run ahead of the frame on screen. When the decoder
+ * cannot sustain the selected rate, playback slows down instead of letting the
+ * gap grow until the plugin cuts to a keyframe seconds later. */
 constexpr int64_t kPlaybackLeadUsec = 500000;
 
 /* Same tick colour the mixer's volume scale uses (VolumeSlider::paintEvent),
@@ -848,6 +848,10 @@ void OBSReplayTimeline::mouseDoubleClickEvent(QMouseEvent *event)
 		emit PositionChanged(position_, true);
 	}
 
+	/* Only a left double click snaps the clip to the playhead. A right double
+	 * click always sets the end under the cursor: after a left double click the
+	 * playhead sits near the new start, so the marker hit test would otherwise
+	 * steal the right click and move the start instead of the end. */
 	if (event->button() == Qt::LeftButton && (pressHitMarker_ || PlayheadHit(event->pos()))) {
 		/* Double clicking the marker aligns a clip end to the keyframe the
 		 * playhead is on; the marker itself stays where it is. */
@@ -1064,8 +1068,10 @@ OBSReplayPanel::OBSReplayPanel(QWidget *parent) : QWidget(parent), ui(new Ui::OB
 	exportTimer_.setInterval(200);
 	connect(&exportTimer_, &QTimer::timeout, this, &OBSReplayPanel::PollExport);
 
-	/* 60 Hz is the usual output cadence; use a precise timer so platform timer
-	 * quantisation does not add visible repeats at this interval. */
+	/* 60 Hz is the usual output cadence; the target moment comes from the wall
+	 * clock, so a missed tick only repeats the previous frame. A coarse timer is
+	 * quantised by the platform timer resolution, which turns into visible
+	 * repeats at this interval. */
 	playbackTimer_.setTimerType(Qt::PreciseTimer);
 	playbackTimer_.setInterval(16);
 	connect(&playbackTimer_, &QTimer::timeout, this, &OBSReplayPanel::PlaybackTick);
@@ -2227,8 +2233,10 @@ void OBSReplayPanel::PlaybackTick()
 	 * stops at the fixed end captured when playback started. */
 	const int64_t elapsed = playbackElapsed_.elapsed();
 	int64_t target = playbackOriginUsec_ + (int64_t)((double)elapsed * 1000.0 * playbackRate_);
-	/* The requested rate is not necessarily the rate the decoder can sustain.
-	 * Limit lead over the frame on screen so playback remains continuous. */
+	/* The rate above is what the user asked for, not what the decoder can
+	 * produce. Held back here, the effective rate drops and playback stays
+	 * continuous; otherwise the target runs away and the plugin cuts to a
+	 * keyframe once the gap is large enough. */
 	if (playbackLastUsec_ >= 0 && target - playbackLastUsec_ > kPlaybackLeadUsec) {
 		target = playbackLastUsec_ + kPlaybackLeadUsec;
 	}
